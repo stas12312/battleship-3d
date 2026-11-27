@@ -4,6 +4,7 @@ let fireworkBursts;
 let lastFirework = -1;
 let masterGain;
 let musicGain;
+let aircraftBuffer;
 let outputLevel = 1;
 let musicLevel = .25;
 const musicBoost = 1.2;
@@ -100,15 +101,84 @@ export function enableSound() {
   }
 }
 
+function createAircraftBuffer(context) {
+  const rate = context.sampleRate;
+  const buffer = context.createBuffer(1, rate * 2, rate);
+  const samples = buffer.getChannelData(0);
+  let rumble = 0;
+  for (let i = 0; i < samples.length; i++) {
+    const time = i / rate;
+    const phase = 2 * Math.PI * 52 * time;
+    rumble += .08 * (Math.random() * 2 - 1 - rumble);
+    const blades = .28 * Math.sin(phase) + .19 * Math.sin(2 * phase) +
+      .12 * Math.sin(3 * phase) + .05 * Math.sin(5 * phase);
+    const pulse = .81 + .13 * Math.sin(2 * Math.PI * 7 * time);
+    const seam = Math.min(1, i / 128, (samples.length - 1 - i) / 128);
+    samples[i] = blades * pulse + rumble * .65 * seam;
+  }
+  return buffer;
+}
+
+export function createAircraftEngine() {
+  let voice;
+  return {
+    update(level, pan, pitch, cutoff) {
+      if (audio?.state !== 'running' || (!voice && (outputLevel === 0 || level < .003))) return;
+      const now = audio.currentTime;
+      if (!voice) {
+        aircraftBuffer ??= createAircraftBuffer(audio);
+        const source = audio.createBufferSource();
+        source.buffer = aircraftBuffer;
+        source.loop = true;
+        source.playbackRate.value = pitch;
+        const filter = audio.createBiquadFilter();
+        filter.type = 'lowpass';
+        filter.frequency.value = cutoff;
+        const gain = audio.createGain();
+        gain.gain.value = 0;
+        const panner = audio.createStereoPanner();
+        panner.pan.value = pan;
+        source.connect(filter).connect(gain).connect(panner).connect(masterGain);
+        source.onended = () => {
+          source.disconnect();
+          filter.disconnect();
+          gain.disconnect();
+          panner.disconnect();
+        };
+        source.start(now, Math.random() * aircraftBuffer.duration);
+        voice = { source, filter, gain, panner };
+      }
+      voice.gain.gain.setTargetAtTime(level, now, .045);
+      voice.panner.pan.setTargetAtTime(pan, now, .06);
+      voice.source.playbackRate.setTargetAtTime(pitch, now, .08);
+      voice.filter.frequency.setTargetAtTime(cutoff, now, .08);
+    },
+    stop() {
+      if (!voice) return;
+      const { source, gain } = voice;
+      voice = undefined;
+      if (audio.state === 'closed') return;
+      const now = audio.currentTime;
+      gain.gain.setTargetAtTime(0, now, .025);
+      source.stop(now + .15);
+    }
+  };
+}
+
 const effects = {
-  airstrike: { duration: .95, cutoff: 1050, floor: 760, noise: .16, pitch: 145, bass: .13 },
   rocket: { duration: .85, cutoff: 650, floor: 5200, noise: .48, pitch: 320, bass: .09 },
   torpedo: { duration: .95, cutoff: 450, floor: 100, noise: .26, pitch: 76, bass: .23 },
   hit: { duration: .47, cutoff: 1100, floor: 85, noise: .34, pitch: 85, bass: .20 },
   splash: { duration: .35, cutoff: 2200, floor: 470, noise: .17, pitch: 170, bass: .04 }
 };
 
-function playGunshot(start) {
+const cannonSounds = {
+  cannon: { level: 1, brightness: 1, pitch: 1 },
+  'tower-cannon': { level: .25, brightness: .45, pitch: .78 },
+  'ship-cannon': { level: .18, brightness: .64, pitch: .94 }
+};
+
+function playGunshot(start, { level, brightness, pitch }) {
   const layers = [
     // muzzle crack, pressure wave, and increasingly diffuse reflections over water
     { delay: 0, duration: .09, cutoff: 5200, floor: 950, volume: .8 },
@@ -125,11 +195,11 @@ function playGunshot(start) {
     burst.buffer = noise;
     const filter = audio.createBiquadFilter();
     filter.type = 'lowpass';
-    filter.frequency.setValueAtTime(cutoff, onset);
-    filter.frequency.exponentialRampToValueAtTime(floor, end);
+    filter.frequency.setValueAtTime(cutoff * brightness, onset);
+    filter.frequency.exponentialRampToValueAtTime(floor * brightness, end);
     const gain = audio.createGain();
     gain.gain.setValueAtTime(.001, onset);
-    gain.gain.linearRampToValueAtTime(volume, onset + .002 + delay * .14);
+    gain.gain.linearRampToValueAtTime(volume * level, onset + .002 + delay * .14);
     gain.gain.exponentialRampToValueAtTime(.001, end);
     burst.connect(filter).connect(gain).connect(masterGain);
     burst.start(onset, Math.random() * (noise.duration - duration));
@@ -138,11 +208,11 @@ function playGunshot(start) {
 
   const boom = audio.createOscillator();
   boom.type = 'triangle';
-  boom.frequency.setValueAtTime(94, start);
-  boom.frequency.exponentialRampToValueAtTime(47, start + .22);
+  boom.frequency.setValueAtTime(94 * pitch, start);
+  boom.frequency.exponentialRampToValueAtTime(47 * pitch, start + .22);
   const gain = audio.createGain();
   gain.gain.setValueAtTime(.001, start);
-  gain.gain.linearRampToValueAtTime(.32, start + .016);
+  gain.gain.linearRampToValueAtTime(.32 * level, start + .016);
   gain.gain.exponentialRampToValueAtTime(.001, start + .39);
   boom.connect(gain).connect(masterGain);
   boom.start(start);
@@ -189,6 +259,8 @@ function createFireworkBurst(context, { crack, rumble, pitch, tail, sparks }) {
 
 export function playSound(name) {
   if (!audio || audio.state === 'closed' || outputLevel === 0) return;
+  const cannon = cannonSounds[name];
+  if (cannon && name !== 'cannon' && audio.state !== 'running') return;
   if (name === 'firework') {
     fireworkBursts ??= fireworkSounds.map(effect => createFireworkBurst(audio, effect));
     const offset = 1 + Math.floor(Math.random() * (fireworkBursts.length - 1));
@@ -206,8 +278,8 @@ export function playSound(name) {
     for (let i = 0; i < samples.length; i++) samples[i] = Math.random() * 2 - 1;
   }
   const start = audio.currentTime;
-  if (name === 'cannon') {
-    playGunshot(start);
+  if (cannon) {
+    playGunshot(start, cannon);
     return;
   }
 

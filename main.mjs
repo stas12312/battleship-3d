@@ -1,7 +1,7 @@
 import * as T from 'three';
 import { SIZE, FLEET, CARRIER_LENGTH, LETTERS, coordinate, key, createBoard, emptyBoard, shipCells, canPlace,
   placeShip, moveShip, removeLastShip, afloat, firingShip, strike, botTarget, weaponForLength } from './rules.mjs';
-import { enableSound, playSound, setSoundSettings } from './sound.mjs';
+import { createAircraftEngine, enableSound, playSound, setSoundSettings } from './sound.mjs';
 import { roomRequest, subscribeRoom } from './rooms.mjs';
 
 const volumeInput = document.getElementById('volume');
@@ -175,6 +175,52 @@ scene.add(sun);
 const clockUniform = { value: 0 };
 const shoreUniform = { value: -7.8 };
 const sceneryExtent = 160;
+const horizonUniform = { value: new T.Vector3(.59, .73, .78) };
+const skybox = new T.Mesh(new T.BoxGeometry(2, 2, 2), new T.ShaderMaterial({
+  side: T.BackSide,
+  depthTest: false,
+  depthWrite: false,
+  uniforms: { horizonColor: horizonUniform },
+  vertexShader: `
+    varying vec3 skyDirection;
+    void main() {
+      skyDirection = position;
+      vec4 clip = projectionMatrix * vec4(mat3(viewMatrix) * position, 1.);
+      gl_Position = clip.xyww;
+    }`,
+  fragmentShader: `
+    varying vec3 skyDirection;
+    uniform vec3 horizonColor;
+
+    float cloudNoise(vec2 p) {
+      vec2 cell = floor(p);
+      vec2 f = fract(p);
+      f = f * f * (3. - 2. * f);
+      vec2 phase = vec2(dot(cell, vec2(127.1, 311.7)));
+      phase.y += 311.7;
+      vec2 left = fract(sin(phase) * 43758.5453);
+      vec2 right = fract(sin(phase + 127.1) * 43758.5453);
+      vec2 rows = mix(left, right, f.x);
+      return mix(rows.x, rows.y, f.y);
+    }
+
+    void main() {
+      vec3 direction = normalize(skyDirection);
+      float height = max(direction.y, 0.);
+      vec3 color = mix(horizonColor, vec3(.23, .46, .62), smoothstep(0., .86, height));
+      vec2 cloudPosition = direction.xz * 4. / (height + .22);
+      float cloud = .65 * cloudNoise(cloudPosition) + .25 * cloudNoise(cloudPosition * 2.1)
+        + .10 * cloudNoise(cloudPosition * 4.3);
+      cloud = smoothstep(.47, .75, cloud) * smoothstep(.015, .19, height);
+      color = mix(color, vec3(.89, .91, .89), cloud * .72);
+      gl_FragColor = vec4(color, 1.);
+    }`
+}));
+skybox.frustumCulled = false;
+skybox.renderOrder = -1;
+skybox.visible = false;
+scene.add(skybox);
+
 const waves = [
   { x: .65, z: .94, speed: .95, height: .095 },
   { x: 1.65, z: -.92, speed: 1.7, height: .035 }
@@ -183,6 +229,8 @@ const water = new T.Mesh(new T.PlaneGeometry(2 * sceneryExtent, 2 * sceneryExten
   uniforms: {
     time: clockUniform,
     shoreZ: shoreUniform,
+    horizonColor: horizonUniform,
+    horizonFadeEnd: { value: bridge.far - 4 },
     waves: { value: waves.map(({ x, z, speed, height }) => new T.Vector4(x, z, speed, height)) }
   },
   vertexShader: `
@@ -217,6 +265,8 @@ const water = new T.Mesh(new T.PlaneGeometry(2 * sceneryExtent, 2 * sceneryExten
     varying vec3 waterNormal;
     varying vec3 waterPosition;
     uniform float time;
+    uniform vec3 horizonColor;
+    uniform float horizonFadeEnd;
     void main() {
       float shallow = 1. - smoothstep(0., 3.5, shore);
       float drift = time * .52;
@@ -238,6 +288,10 @@ const water = new T.Mesh(new T.PlaneGeometry(2 * sceneryExtent, 2 * sceneryExten
       float wash = cos(shore * 8. + drift * 2. + .22 * bend);
       float foam = smoothstep(.74,.97,wash) * (1. - smoothstep(.05,1.25,shore));
       color = mix(color, vec3(.78,.93,.85), foam * .76);
+      if (!isOrthographic) {
+        float depth = -(viewMatrix * vec4(waterPosition, 1.)).z;
+        color = mix(color, horizonColor, smoothstep(52., horizonFadeEnd, depth));
+      }
       gl_FragColor = vec4(color, 1.);
     }`
 }));
@@ -295,19 +349,101 @@ coastalStrip(-1.6, .30, -.115, 0x3e7172, .62);
 coastalStrip(-.16, .02, -.105, 0x8caca5, .28);
 coastalStrip(-.65, -.05, -.09, 0x788479);
 coastalStrip(-sceneryExtent, -.55, -.08, 0x354c46);
+
+const mountainStart = 3.5, mountainDepth = 16;
+function mountainHeight(x, inland) {
+  const crest = 8.6 + .9 * Math.sin(x * .22) + .45 * Math.sin(x * .61);
+  const slope = inland < crest
+    ? (inland - mountainStart) / (crest - mountainStart)
+    : (mountainStart + mountainDepth - inland) / (mountainStart + mountainDepth - crest);
+  const profile = T.MathUtils.clamp(slope, 0, 1);
+  const peaks = 1.9 + 2.4 * Math.abs(Math.sin(x * .26 + .6)) ** 1.7
+    + .75 * Math.sin(x * .67) + .32 * Math.cos(x * 1.83 + inland * .78);
+  return -.1 + peaks * profile ** 1.65;
+}
+
+const mountainGeometry = new T.PlaneGeometry(sceneryExtent * 2, mountainDepth, sceneryExtent * 3, 24);
+mountainGeometry.rotateX(-Math.PI / 2);
+const mountainVertices = mountainGeometry.getAttribute('position');
+const mountainColors = new Float32Array(mountainVertices.count * 3);
+const foothill = new T.Color(0x354c46);
+const summit = new T.Color(0x728082);
+const mountainColor = new T.Color();
+for (let i = 0; i < mountainVertices.count; i++) {
+  const x = mountainVertices.getX(i);
+  const inland = mountainStart + mountainDepth / 2 - mountainVertices.getZ(i);
+  const height = mountainHeight(x, inland);
+  mountainVertices.setXYZ(i, x, height, shoreline(x) - inland);
+  mountainColor.copy(foothill).lerp(summit, T.MathUtils.smoothstep(height, .3, 4.7));
+  mountainColor.multiplyScalar(.94 + .06 * Math.sin(x * 3.8 + inland * 4.1));
+  mountainColor.toArray(mountainColors, i * 3);
+}
+mountainGeometry.setAttribute('color', new T.BufferAttribute(mountainColors, 3));
+addMesh(coast, mountainGeometry, new T.MeshStandardMaterial({
+  flatShading: true, vertexColors: true, roughness: 1
+}), 0, 0, 0);
+
 const cliffStone = metal(0x415651);
 const rockStone = metal(0x69716b);
 const boulder = new T.DodecahedronGeometry(1, 0);
 for (let i = Math.ceil((24 - sceneryExtent) / 1.04); i <= Math.floor((24 + sceneryExtent) / 1.04); i++) {
   const x = i * 1.04 - 24;
   const front = shoreline(x);
-  const rock = addMesh(coast, boulder, rockStone, x, -.07, front - .56 - .24 * Math.cos(i * 2.3));
-  rock.rotation.y = i * 1.72;
-  rock.scale.set(.23 + .31 * Math.abs(Math.sin(i * 1.4)), .16 + .19 * Math.abs(Math.cos(i)), .38);
+  if (i % 4 === 0) {
+    const rock = addMesh(coast, boulder, rockStone, x, -.07, front - .56 - .24 * Math.cos(i * 2.3));
+    rock.rotation.y = i * 1.72;
+    rock.scale.set(.23 + .31 * Math.abs(Math.sin(i * 1.4)), .16 + .19 * Math.abs(Math.cos(i)), .38);
+  }
+  if (i % 3 !== 0) continue;
   const cliff = addMesh(coast, boulder, cliffStone, x, .09, front - 1.85);
   cliff.rotation.y = i * .93;
   cliff.scale.set(.82, .42 + .62 * Math.abs(Math.sin(i * 1.61)), .95);
 }
+
+const shorePosts = [-36, -11, 0, 11, 36];
+const concrete = metal(0x82867a);
+for (const x of shorePosts) {
+  const post = new T.Group();
+  coast.add(post);
+  post.position.set(x, -.06, shoreline(x) - .94);
+  box(post, concrete, 0, .24, 0, 1.28, .50, .77);
+  box(post, materials.dark, 0, .35, .39, .84, .095, .035);
+  box(post, cliffStone, 0, .52, 0, 1.39, .14, .86);
+  for (const dx of [-.24, .24]) for (const dz of [-.19, .19]) {
+    box(post, cliffStone, dx, 1, dz, .085, .87, .085);
+  }
+  box(post, concrete, 0, 1.47, 0, .69, .22, .56);
+  box(post, materials.dark, 0, 1.65, 0, .56, .15, .47);
+  box(post, cliffStone, 0, 1.77, 0, .77, .09, .64);
+  box(post, materials.dark, 0, 1.54, .39, .09, .09, .48);
+}
+
+const treeCount = 680;
+const trunks = new T.InstancedMesh(new T.CylinderGeometry(.5, .65, 1, 5), metal(0x51473a), treeCount);
+const canopy = new T.InstancedMesh(new T.ConeGeometry(1, 1, 7), metal(0xffffff), treeCount * 2);
+const treePart = new T.Object3D();
+const pineColors = [0x254e3e, 0x315d45, 0x40664b, 0x31584d].map(color => new T.Color(color));
+for (let i = 0; i < treeCount; i++) {
+  const x = (Math.random() - .5) * 108;
+  const inland = 2.7 + Math.random() * (4 + 1.2 * Math.cos(x * .35));
+  const z = shoreline(x) - inland;
+  const ground = mountainHeight(x, inland) - .08;
+  const height = .75 + Math.random() * 1.5;
+  treePart.rotation.y = Math.random() * Math.PI;
+  treePart.position.set(x, ground + height * .15, z);
+  treePart.scale.set(.095 * height, height * .3, .095 * height);
+  treePart.updateMatrix();
+  trunks.setMatrixAt(i, treePart.matrix);
+  for (let layer = 0; layer < 2; layer++) {
+    const radius = height * (.29 - layer * .085);
+    treePart.position.y = ground + height * (.48 + layer * .25);
+    treePart.scale.set(radius, height * (.66 - layer * .12), radius);
+    treePart.updateMatrix();
+    canopy.setMatrixAt(i * 2 + layer, treePart.matrix);
+    canopy.setColorAt(i * 2 + layer, pineColors[i % pineColors.length]);
+  }
+}
+coast.add(trunks, canopy);
 
 const fogCanvas = document.createElement('canvas');
 fogCanvas.width = fogCanvas.height = 128;
@@ -693,6 +829,308 @@ for (const [x, y, radius] of [[27, 32, 22], [40, 35, 19], [33, 23, 19], [33, 43,
   smokeContext.fillRect(x - radius, y - radius, radius * 2, radius * 2);
 }
 const smokeTexture = new T.CanvasTexture(smokeCanvas);
+const shoreBattle = new T.Group();
+coast.add(shoreBattle);
+const tracer = addMesh(shoreBattle, new T.SphereGeometry(1, 8, 6),
+  new T.MeshBasicMaterial({ color: 0xffc77b }), 0, 0, 0);
+tracer.scale.set(.28, .045, .045);
+function battleSprite(parent, color) {
+  const sprite = new T.Sprite(new T.SpriteMaterial({ map: smokeTexture, color, depthWrite: false }));
+  parent.add(sprite);
+  return sprite;
+}
+const shoreFlash = battleSprite(shoreBattle, 0xffbb72);
+const shoreSmoke = battleSprite(shoreBattle, 0x58616a);
+const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
+let shoreTime = 0, shoreOrigin = 0, shoreTarget = 0;
+
+function updateShoreBattle(elapsed) {
+  if (placing || ended || reducedMotion.matches) {
+    shoreBattle.visible = false;
+    shoreTime = 0;
+    return;
+  }
+  shoreTime += elapsed;
+  if (shoreTime < 2) return;
+  if (!shoreBattle.visible) {
+    const index = Math.floor(Math.random() * (shorePosts.length - 1));
+    [shoreOrigin, shoreTarget] = Math.random() < .5
+      ? [shorePosts[index], shorePosts[index + 1]] : [shorePosts[index + 1], shorePosts[index]];
+    shoreBattle.visible = true;
+    playSound('tower-cannon');
+  }
+  const age = shoreTime - 2;
+  const flight = Math.min(age / .65, 1);
+  const x = T.MathUtils.lerp(shoreOrigin, shoreTarget, flight);
+  tracer.visible = flight < 1;
+  tracer.position.set(x, .35 + 3.6 * flight * (1 - flight), shoreline(x) - .50);
+  tracer.rotation.z = Math.atan(3.6 * (1 - 2 * flight) / (shoreTarget - shoreOrigin));
+  const afterImpact = age - .65;
+  const z = shoreline(shoreTarget) - .50;
+  shoreFlash.visible = afterImpact >= 0 && afterImpact < .35;
+  if (shoreFlash.visible) {
+    shoreFlash.position.set(shoreTarget, .35, z);
+    shoreFlash.scale.setScalar(.75 + afterImpact * 2);
+    shoreFlash.material.opacity = 1 - afterImpact / .35;
+  }
+  shoreSmoke.visible = afterImpact >= 0;
+  if (shoreSmoke.visible) {
+    const drift = Math.min(afterImpact / 2.5, 1);
+    shoreSmoke.position.set(shoreTarget + drift * .85, .35 + drift, z);
+    shoreSmoke.scale.setScalar(.55 + drift * 1.5);
+    shoreSmoke.material.opacity = .7 * Math.min(afterImpact * 6, 1) * (1 - drift);
+    if (drift === 1) {
+      shoreBattle.visible = false;
+      shoreTime = -Math.random() * 3;
+    }
+  }
+}
+const aircraftEngines = new Map();
+const aircraftSoundPosition = new T.Vector3();
+
+function updateAircraftSound(model, level, pitch, cutoff) {
+  if (document.hidden) return;
+  model.getWorldPosition(aircraftSoundPosition).project(camera);
+  const { x, y, z } = aircraftSoundPosition;
+  const distance = Math.hypot(x, y * .65);
+  const proximity = z < -1 || z > 1 ? 0 : 1 / (1 + 1.4 * distance ** 2);
+  const pan = T.MathUtils.clamp(x * .75, -.85, .85);
+  aircraftEngines.get(model).update(level * proximity, pan, pitch, cutoff * (.45 + .55 * proximity));
+}
+
+function stopAircraftSound(model) {
+  aircraftEngines.get(model)?.stop();
+  aircraftEngines.delete(model);
+}
+
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) {
+    for (const engine of aircraftEngines.values()) engine.stop();
+  }
+});
+
+const shoreFlyover = new T.Group();
+shoreFlyover.visible = false;
+coast.add(shoreFlyover);
+const shorePlanes = Array.from({ length: 3 }, () => {
+  const model = buildPlane();
+  model.scale.setScalar(1.35);
+  shoreFlyover.add(model);
+  return model;
+});
+let flyoverDelay, flyover;
+
+function resetShoreFlyover() {
+  if (flyover) shorePlanes.forEach(stopAircraftSound);
+  shoreFlyover.visible = false;
+  flyover = flyoverDelay = undefined;
+}
+
+function updateShoreFlyover(elapsed) {
+  if (placing || ended || reducedMotion.matches) {
+    resetShoreFlyover();
+    return;
+  }
+  if (!flyover) {
+    flyoverDelay ??= T.MathUtils.randFloat(2, 5);
+    flyoverDelay -= elapsed;
+    if (flyoverDelay > 0) return;
+
+    const direction = Math.random() < .5 ? -1 : 1;
+    const edge = Math.max(overview.right, Math.abs(overviewPan.x) + overview.right / overview.zoom) + 4;
+    const drift = T.MathUtils.randFloat(-.7, .7);
+    const altitude = T.MathUtils.randFloat(2.1, 2.6);
+    const count = T.MathUtils.randInt(1, shorePlanes.length);
+    flyover = { age: 0, duration: 2 * edge / T.MathUtils.randFloat(9, 13), direction, edge, drift, altitude, count };
+    shorePlanes.forEach((model, index) => {
+      model.visible = index < count;
+      model.rotation.set(0, Math.atan2(-drift, 2 * edge * direction), 0, 'YXZ');
+      if (model.visible) aircraftEngines.set(model, createAircraftEngine());
+    });
+    shoreFlyover.visible = true;
+  }
+
+  flyover.age += elapsed;
+  const { age, duration, direction, edge, drift, altitude, count } = flyover;
+  const progress = age / duration;
+  if (progress >= 1) {
+    resetShoreFlyover();
+    flyoverDelay = T.MathUtils.randFloat(8, 18);
+    return;
+  }
+
+  shoreFlyover.position.set(direction * edge * (2 * progress - 1), altitude, drift * (progress - .5));
+  const fade = T.MathUtils.smoothstep(progress, 0, .2) * (1 - T.MathUtils.smoothstep(progress, .8, 1));
+  const pitch = 1.06 - .18 * T.MathUtils.smoothstep(progress, .25, .75);
+  shorePlanes.forEach((model, index) => {
+    if (!model.visible) return;
+    model.position.set(-direction * index * 1.45, index * .12, -index * .52);
+    model.rotation.x = .12 * Math.sin(age * 1.6 + index);
+    updateAircraftSound(model, .15 * fade / Math.sqrt(count), pitch + .032 * index, 950);
+  });
+}
+
+const offshoreBattle = new T.Group();
+scene.add(offshoreBattle);
+const raiders = Array.from({ length: 24 }, (_, i) => {
+  const cells = Array.from({ length: 2 + i % 2 }, (_, x) => ({ x, z: 0 }));
+  const gun = buildShip({ pieces: offshoreBattle }, { horizontal: true, cells }, i % 2 === 0);
+  gun.model.scale.setScalar(.68);
+  const shell = addMesh(offshoreBattle, sphere, materials.shell, 0, 0, 0);
+  shell.scale.setScalar(.085);
+  const shipShell = addMesh(offshoreBattle, sphere, materials.shell, 0, 0, 0);
+  shipShell.scale.setScalar(.11);
+  return { gun, shell, flash: battleSprite(offshoreBattle, 0xffa14d),
+    smoke: battleSprite(offshoreBattle, 0x555d61), shot: {
+      shell: shipShell, burst: battleSprite(offshoreBattle, 0xffbb72),
+      origin: new T.Vector3(), target: new T.Vector3(), active: false
+    } };
+});
+
+function updateRaiderShot(gun, shot, age, impactX) {
+  const flightTime = .65;
+  const impactDuration = .65;
+  shot.shell.visible = shot.burst.visible = false;
+  if (age < 0 || age >= flightTime + impactDuration) {
+    shot.active = false;
+    return;
+  }
+
+  if (!shot.active || shot.target.x !== impactX) {
+    // Keep the shots outside the board edges as they cross toward shore.
+    shot.target.set(impactX, .08, coast.position.z + shoreline(impactX) - .65);
+    aimTurret(gun, shot.target);
+    gun.muzzle.getWorldPosition(shot.origin);
+    shot.active = true;
+  }
+
+  if (age < flightTime) {
+    const t = age / flightTime;
+    shot.shell.visible = true;
+    shot.shell.position.lerpVectors(shot.origin, shot.target, t);
+    shot.shell.position.y += 3.2 * t * (1 - t);
+    if (age < .14) {
+      shot.burst.visible = true;
+      shot.burst.position.copy(shot.origin);
+      shot.burst.scale.setScalar(.48);
+      shot.burst.material.color.setHex(0xffbb72);
+      shot.burst.material.opacity = 1 - age / .14;
+    }
+  } else {
+    const t = (age - flightTime) / impactDuration;
+    shot.burst.visible = true;
+    shot.burst.position.copy(shot.target);
+    shot.burst.position.y += .2 + .65 * t;
+    shot.burst.scale.setScalar(.65 + .9 * t);
+    shot.burst.material.color.setHex(t < .23 ? 0xffa14d : 0x555d61);
+    shot.burst.material.opacity = 1 - t;
+  }
+}
+
+const gunPoint = new T.Vector3(), offshoreImpact = new T.Vector3();
+let offshoreTime = 0;
+function updateOffshoreBattle(elapsed) {
+  offshoreBattle.visible = !ended;
+  if (!offshoreBattle.visible) {
+    offshoreTime = 0;
+    return;
+  }
+  const previousTime = offshoreTime;
+  const battleActive = !placing && !reducedMotion.matches;
+  if (placing) offshoreTime = 0;
+  else if (battleActive) offshoreTime += elapsed;
+  const narrow = player.group.position.x === 0;
+  const towerFlight = .38;
+  const sinkDuration = 5;
+  const cruiseSpeed = 2;
+  raiders.forEach(({ gun, shell, flash, smoke, shot }, i) => {
+    const { model } = gun;
+    const period = 126;
+    // Ships are already underway when the board opens. Space their arrivals
+    // across the cycle, regardless of the distance from their launch points.
+    const firstArrival = 2 + i * period / raiders.length;
+    const wave = Math.ceil((offshoreTime - firstArrival - sinkDuration) / period);
+    const impactTime = firstArrival + wave * period;
+    const untilImpact = impactTime - offshoreTime;
+    shell.visible = flash.visible = smoke.visible = false;
+    const side = i % 2 ? 1 : -1;
+    const phase = i * 2.4 + wave * 1.7;
+    // Each pair enters from a different band of the map's southern edge.
+    const bands = raiders.length / 2;
+    const band = T.MathUtils.euclideanModulo(Math.floor(i / 2) + wave, bands);
+    const startX = side * (7 + (sceneryExtent - 7) * (band + .5 + .4 * Math.sin(phase)) / bands);
+    const laneX = side * (Math.abs(player.group.position.x) + 6.48 + .28 * Math.sin(phase));
+    const endZ = coast.position.z + shoreline(laneX) + 4.5 + Math.cos(phase);
+    const finalLeg = 30;
+    const approachZ = sceneryExtent - endZ - finalLeg;
+    const approachLength = Math.hypot(approachZ, laneX - startX);
+    const impactAt = (approachLength + finalLeg) / cruiseSpeed;
+    const age = impactAt - untilImpact;
+    model.visible = age >= 0 && untilImpact > -sinkDuration;
+    if (!model.visible) {
+      updateRaiderShot(gun, shot, -1);
+      return;
+    }
+    const towerX = narrow && i % 3 === 0 ? 0 : side * 11;
+    gunPoint.set(towerX, 1.48, coast.position.z + shoreline(towerX) - .31);
+    const sinking = T.MathUtils.clamp((age - impactAt) / sinkDuration, 0, 1);
+    function placeOnCourse(time, point) {
+      const progress = time / impactAt;
+      const angle = Math.PI * progress;
+      const envelope = Math.sin(angle) ** 2;
+      const course = phase + angle * 2.5;
+      const drift = .53 * envelope * Math.sin(course);
+      const distance = time * cruiseSpeed;
+      const pastTurn = distance - approachLength;
+      // Round the corner over six map units as the ship joins its coastal lane.
+      const blend = T.MathUtils.clamp((pastTurn + 3) / 6, 0, 1);
+      const afterTurn = Math.max(0, pastTurn - 3) + 3 * blend * blend;
+      const alongApproach = distance - afterTurn;
+      const lateral = (laneX - startX) / approachLength;
+      const forward = approachZ / approachLength;
+      const dx = lateral * (1 - blend) + .53 * Math.PI / (impactAt * cruiseSpeed) *
+        (Math.sin(2 * angle) * Math.sin(course) + 2.5 * envelope * Math.cos(course));
+      point.set(startX + lateral * alongApproach + drift,
+        SHIP_HEIGHT + .035 * Math.sin(time * 3),
+        sceneryExtent - forward * alongApproach - afterTurn);
+      return Math.atan2(forward * (1 - blend) + blend, dx);
+    }
+    const heading = placeOnCourse(Math.min(age, impactAt), model.position);
+    model.position.y -= sinking * 2.5;
+    model.rotation.set(.05 * Math.sin(age * 2) + sinking * 1.05, heading, -sinking * .54, 'YXZ');
+    const firstShipShot = untilImpact > 4.5;
+    const shipFireTime = impactTime - ((firstShipShot ? 6.8 : 1.8) + .16 * Math.sin(phase));
+    const towerFireTime = impactTime - towerFlight;
+    if (battleActive && previousTime < shipFireTime && offshoreTime >= shipFireTime) playSound('ship-cannon');
+    if (battleActive && previousTime < towerFireTime && offshoreTime >= towerFireTime) playSound('tower-cannon');
+    const shoreOffset = .22 * Math.sin(phase + (firstShipShot ? 0 : 2));
+    updateRaiderShot(gun, shot, battleActive ? offshoreTime - shipFireTime : -1,
+      side * (Math.abs(player.group.position.x) + 5.85 + shoreOffset));
+    const shotAge = offshoreTime - towerFireTime;
+    const sinceImpact = -untilImpact;
+    shell.visible = shotAge >= 0 && sinceImpact < 0;
+    if (shotAge >= 0 && sinceImpact < .35) {
+      placeOnCourse(impactAt, offshoreImpact);
+      offshoreImpact.y += .18;
+    }
+    if (shell.visible) {
+      shell.position.lerpVectors(gunPoint, offshoreImpact, shotAge / towerFlight);
+    }
+    flash.visible = (shotAge >= 0 && shotAge < .16) || (sinceImpact >= 0 && sinceImpact < .35);
+    if (flash.visible) {
+      const impact = sinceImpact >= 0;
+      flash.position.copy(impact ? offshoreImpact : gunPoint);
+      flash.scale.setScalar(impact ? .95 : .52);
+      flash.material.opacity = impact ? 1 - sinceImpact / .35 : 1 - shotAge / .16;
+    }
+    smoke.visible = sinking > 0;
+    if (smoke.visible) {
+      smoke.position.set(model.position.x + sinking * .55, .42 + sinking * .95, model.position.z);
+      smoke.scale.setScalar(.6 + sinking);
+      smoke.material.opacity = .64 * (1 - sinking);
+    }
+  });
+}
 const smokePuffCount = 6;
 const smokeLifetime = 2.8;
 const fires = [];
@@ -874,6 +1312,11 @@ function loadFleet(field, board) {
   field.models = new Map(board.ships.map(ship => [ship, buildShip(field, ship, field === rival)]));
 }
 function start() {
+  shoreBattle.visible = false;
+  shoreTime = 0;
+  resetShoreFlyover();
+  for (const engine of aircraftEngines.values()) engine.stop();
+  aircraftEngines.clear();
   ui['battle-result'].hidden = true;
   ui['fleet-review-actions'].hidden = true;
   selectedShip = undefined;
@@ -1163,6 +1606,7 @@ function flyAirstrike(field, carrier, destination, targetOnField, target, onImpa
   const plane = buildPlane();
   plane.scale.setScalar(carrier ? .67 : 1);
   effects.add(plane);
+  aircraftEngines.set(plane, createAircraftEngine());
   const bomb = addMesh(effects, sphere, materials.shell, 0, 0, 0);
   bomb.scale.set(.09, .15, .09);
   bomb.visible = false;
@@ -1230,6 +1674,8 @@ function flyAirstrike(field, carrier, destination, targetOnField, target, onImpa
       heading.copy(forward);
     }
     plane.rotation.y = Math.atan2(-heading.z, heading.x);
+    const throttle = T.MathUtils.smoothstep(t, 0, .1) * (1 - T.MathUtils.smoothstep(t, .88, 1));
+    updateAircraftSound(plane, .44 * throttle, .83 + .29 * throttle, 1750);
     if (bombLanded || distance < releaseDistance) return;
     const fall = (t - releaseDistance / routeLength) * duration / fallDuration;
     bomb.visible = fall < 1;
@@ -1239,6 +1685,7 @@ function flyAirstrike(field, carrier, destination, targetOnField, target, onImpa
       onImpact();
     }
   }, () => {
+    stopAircraftSound(plane);
     effects.remove(plane, bomb);
     if (carrier) {
       carrier.planesInFlight--;
@@ -1254,7 +1701,7 @@ function fireFrom(field, destination, cell, finish, remoteResult, move) {
   const airstrike = weapon === 'airstrike';
   const label = airstrike ? 'Авиаудар' : rocket ? 'Ракета' : torpedo ? 'Торпеда' : 'Пушка';
   tell(`${label} · ${field === player ? 'ваш выстрел' : 'выстрел соперника'} по ${coordinate(cell)}…`);
-  playSound(weapon);
+  if (!airstrike) playSound(weapon);
   const gun = field === player ? field.models.get(ship) : undefined;
   scene.updateMatrixWorld(true);
   const targetOnField = new T.Vector3(center(cell.x), .12, center(cell.z));
@@ -1825,14 +2272,20 @@ function updateView() {
   rival.group.position.set(narrow ? 0 : 5.95, 0, narrow ? -5.95 : 0);
   coast.position.z = narrow ? -13.5 : -7.8;
   shoreUniform.value = coast.position.z;
-  const span = Math.max(narrow ? 18.5 : 12, (narrow ? 12.4 : 25) / aspect) / 2;
   camera = overview;
-  camera.position.set(0, 26, 19);
+  camera.position.set(0, 26, 14);
   camera.lookAt(0, 0, 0);
+  const cameraDistance = camera.position.length();
+  const depthScale = camera.position.y / cameraDistance;
+  const boardBottom = -(player.group.position.z + SIZE / 2) * depthScale - 1;
+  const shoreTop = -coast.position.z * depthScale + 1;
+  const span = Math.max((narrow ? 15.2 : 27.2) / aspect, shoreTop - boardBottom) / 2;
   camera.left = -span * aspect;
   camera.right = span * aspect;
-  camera.top = span;
-  camera.bottom = -span;
+  // Shift the frame toward the ridge without changing the projection's scale.
+  const ridgeTop = 5 * camera.position.z / cameraDistance - (coast.position.z - 9) * depthScale + 1;
+  camera.top = Math.min(ridgeTop, boardBottom + 2 * span);
+  camera.bottom = camera.top - 2 * span;
   camera.near = .1;
   camera.far = 110;
   camera.updateProjectionMatrix();
@@ -1878,6 +2331,7 @@ function updateView() {
   const pan = selectedShip ? bridgePan : overviewPan;
   camera.position.add(panOffset.set(pan.x, pan.y, 0).applyQuaternion(camera.quaternion));
   camera.updateMatrixWorld();
+  skybox.visible = camera === bridge;
   const position = new T.Vector3();
   for (const { group, element, anchor } of gridLabels) {
     element.hidden = Boolean(selectedShip && group === player.group);
@@ -1912,6 +2366,9 @@ renderer.setAnimationLoop(now => {
   }
   const seconds = now / 1000;
   clockUniform.value = seconds;
+  updateShoreBattle(elapsed);
+  updateShoreFlyover(elapsed);
+  updateOffshoreBattle(elapsed);
   rockShips(player, seconds);
   rockShips(rival, seconds);
   if (botAim.visible) botAimFill.opacity = .26 + .11 * Math.sin(now / 95);
