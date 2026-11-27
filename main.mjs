@@ -859,7 +859,7 @@ function markWater(field, { x, z }) {
   marker.renderOrder = 7;
 }
 
-function sinkShip(field, ship, finish) {
+function sinkShip(field, ship) {
   const cells = new Set(ship.cells.map(({ x, z }) => key(x, z)));
   for (let i = fires.length - 1; i >= 0; i--) {
     const fire = fires[i];
@@ -887,7 +887,7 @@ function sinkShip(field, ship, finish) {
     model.position.y = y - depth * t ** 1.5;
     model.rotation.x = T.MathUtils.lerp(roll, finalRoll, t);
     model.rotation.z = T.MathUtils.lerp(pitch, finalPitch, t);
-  }, finish);
+  });
 }
 
 function mark(field, cell, result) {
@@ -1041,12 +1041,8 @@ function fireFrom(field, destination, cell, finish, remoteResult, move) {
     playSound(result.hit ? 'hit' : 'splash');
     impact(target, result.hit && !result.sunk);
     mark(destination, cell, result);
-    if (result.sunk) {
-      tell(`${coordinate(cell)} · Корабль тонет…`);
-      sinkShip(destination, result.ship, () => finish(result));
-    } else {
-      finish(result);
-    }
+    if (result.sunk) sinkShip(destination, result.ship);
+    finish(result);
   };
   if (airstrike) {
     flyAirstrike(field, gun, destination, targetOnField, target, land);
