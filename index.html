@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="ru">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Северный рейд · Морской бой 3D</title>
+<link rel="stylesheet" href="./style.css?v=result">
+<script type="importmap">{"imports":{"three":"./vendor/three.module.js"}}</script>
+<header>
+  <div class="brand"><span class="emblem" aria-hidden="true">◎</span><div><small>МОРСКОЙ БОЙ 3D</small><h1>Северный рейд</h1></div></div>
+  <div class="controls">
+    <button id="restart" type="button">Новый бой</button>
+    <div class="controls sound-controls" role="group" aria-label="Настройки звука">
+      <label class="volume-control" for="volume">Громкость
+        <input id="volume" type="range" min="0" max="100" value="100">
+        <span id="volume-value" aria-hidden="true">100%</span>
+      </label>
+      <label><input id="mute" type="checkbox"> Без звука</label>
+    </div>
+  </div>
+</header>
+<main>
+  <section class="room controls" aria-label="Игра вдвоём">
+    <button id="create-room" type="button">Создать комнату</button>
+    <form id="join-room" class="controls"><label for="room-input">Ключ комнаты</label>
+      <input id="room-input" autocomplete="off" maxlength="8" size="10" required>
+      <button type="submit">Войти</button>
+    </form>
+    <button id="leave-room" type="button" hidden>Выйти из комнаты</button>
+    <button id="copy-code" type="button" hidden>Копировать код</button>
+    <button id="copy-link" type="button" hidden>Копировать ссылку</button>
+    <span id="room-status" role="status"></span>
+    <span id="copy-status" role="status"></span>
+  </section>
+  <section id="arena" aria-label="Поля боя">
+    <div class="fleet own"><span>СВОЙ ФЛОТ</span><strong id="own"></strong></div>
+    <div class="fleet enemy"><span id="enemy-label">ФЛОТ БОТА</span><strong id="enemy"></strong></div>
+    <canvas id="sea" tabindex="0" aria-label="Поле боя" aria-describedby="help"></canvas>
+    <div id="battle-result" hidden>
+      <section class="result-card" aria-labelledby="result-title">
+        <h2 id="result-title"></h2>
+        <p id="result-description"></p>
+        <button id="show-fleet" type="button">Посмотреть расстановку противника</button>
+      </section>
+    </div>
+    <p id="error" hidden></p>
+  </section>
+  <section class="command" aria-label="Управление боем">
+    <div><small>БОЕВАЯ СВОДКА</small><p id="status" role="status">Загрузка поля…</p></div>
+    <div class="controls">
+      <label><span id="coordinate-label">Клетка</span> <select id="column" aria-label="Столбец"></select><select id="row" aria-label="Ряд"></select></label>
+      <div class="controls" id="placement" hidden>
+        <button id="rotate">Горизонтально</button><button id="place">Поставить</button>
+        <button id="undo">Убрать последний</button><button id="random">Случайно</button>
+        <button id="begin">Начать бой</button>
+      </div>
+      <label id="ship-control" hidden>Корабль <select id="ship-view"><option value="">Общий вид</option></select></label>
+      <button id="fire" disabled hidden>Огонь</button>
+    </div>
+  </section>
+  <p id="help">Выберите клетку на поле бота или задайте координаты. Попадание даёт ещё один выстрел. Потопленный корабль открывает соседние клетки.</p>
+</main>
+<script>
+  import('./main.mjs').catch(error => {
+    console.error(error);
+    document.querySelector('#error').hidden = false;
+    document.querySelector('#error').textContent = 'Не удалось открыть 3D-поле. Проверьте поддержку WebGL 2 и откройте игру через локальный сервер.';
+    document.querySelector('#status').textContent = 'Поле недоступно';
+  });
+</script>
+</html>

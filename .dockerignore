@@ -1,0 +1,11 @@
+**
+!Dockerfile
+!index.html
+!style.css
+!server.mjs
+!main.mjs
+!rooms.mjs
+!rules.mjs
+!sound.mjs
+!vendor/
+!vendor/**

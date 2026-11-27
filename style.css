@@ -1,0 +1,53 @@
+:root{color-scheme:dark;font-family:system-ui,sans-serif;background:#07131c;color:#eef8fa;--muted:#9cb9c5;--border:#284753;--accent:#ffbb75}
+*{box-sizing:border-box}
+body{margin:0;min-height:100dvh;background:radial-gradient(ellipse at top,#142c38,#07131c 70%)}
+header,main{width:min(1320px,100% - 40px);margin:auto}
+header{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;padding:22px 0;gap:16px}
+.brand,.controls{display:flex;align-items:center;gap:14px}
+.sound-controls{color:var(--muted);font-size:.9rem}
+.sound-controls label{display:flex;align-items:center;gap:6px}
+.sound-controls input{margin:0;accent-color:var(--accent)}
+.volume-control input{width:clamp(64px,15vw,120px)}
+#volume-value{min-width:4ch;text-align:right;font-variant-numeric:tabular-nums}
+.emblem{display:grid;place-items:center;width:47px;height:47px;border:1px solid #4b8490;color:#99e6e2;border-radius:50%;font-size:33px}
+small,.fleet span{letter-spacing:.13em;font-size:.75rem;font-weight:750;color:var(--muted)}
+h1{margin:0;font-size:clamp(1.45rem,3vw,2.2rem);letter-spacing:-.045em}
+button,select{font:inherit;border:1px solid var(--border);color:inherit;border-radius:7px;background:#172d37;padding:8px 12px}
+button{cursor:pointer;font-weight:700}
+button:hover:not(:disabled){filter:brightness(1.18)}
+:focus-visible{outline:2px solid #96f5e4;outline-offset:3px}
+button:disabled{opacity:.47;cursor:default}
+#arena{position:relative;height:clamp(350px,63dvh,670px);overflow:hidden;border:1px solid var(--border);border-radius:16px 16px 0 0;background:#102d38}
+#sea{display:block;width:100%;height:100%;cursor:crosshair;touch-action:manipulation}
+#battle-result{position:absolute;z-index:2;inset:0;display:grid;place-items:center;padding:16px;background:#07131cbf}
+#battle-result[hidden]{display:none}
+.result-card{width:min(100%,460px);padding:clamp(18px,4vw,32px);text-align:center;border:1px solid var(--result-color);border-radius:16px;background:#10232e;box-shadow:0 12px 40px #07131c;--result-color:#ffad97}
+.result-card[data-won="true"]{--result-color:#a2e9e2}
+#result-title{margin:0;color:var(--result-color);font-size:clamp(2rem,7vw,4rem);line-height:1.05}
+#result-description{margin:12px 0 20px;color:#eef8fa}
+#show-fleet{background:var(--result-color);color:#07131c}
+.grid-labels{position:absolute;z-index:1;inset:0;pointer-events:none;color:#e0f5f7;font:650 clamp(10px,1.4vw,13px)/1 system-ui,sans-serif;font-variant-numeric:tabular-nums;text-shadow:0 1px 3px #07131c}
+.grid-labels span{position:absolute;white-space:nowrap}
+.column-label{transform:translate(-50%,calc(-100% - 4px))}
+.row-label{transform:translate(calc(-100% - 5px),-50%)}
+.fleet{position:absolute;z-index:1;top:14px;display:flex;gap:10px;align-items:center;padding:8px 12px;background:#0a1b23eb;border:1px solid var(--border);border-radius:7px;pointer-events:none}
+.fleet strong{color:#a2e9e2;font-size:.9rem;white-space:nowrap}
+.own{left:14px}.enemy{right:14px}.enemy strong{color:var(--accent)}
+.stacked .own{top:auto;bottom:10px;left:10px}
+.stacked .enemy{top:10px;right:10px}
+.command{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:16px 20px;background:#10232e;border:1px solid var(--border);border-top:0;border-radius:0 0 16px 16px}
+#status{margin:5px 0 0;font-weight:700}
+#fire{background:var(--accent);color:#231609;border:0;min-width:90px}
+#help{color:var(--muted);font-size:.9rem;margin:12px 0 20px}
+#error{position:absolute;inset:35% 10% auto;text-align:center}
+@media(max-width:650px){
+  header,main{width:calc(100% - 24px)}header{padding:12px 0}.emblem{display:none}
+  #arena{height:clamp(440px,65dvh,670px)}
+  .command{align-items:flex-start;flex-direction:column;padding:12px}
+}
+.controls{flex-wrap:wrap}
+.controls[hidden]{display:none}
+#begin{background:var(--accent);color:#231609}
+.room{margin:0 0 12px;color:var(--muted)}
+.room [hidden]{display:none}
+.room input{background:#10232e;color:#eef8fa;border:1px solid var(--border);border-radius:7px;padding:8px;font:inherit;text-transform:uppercase}
