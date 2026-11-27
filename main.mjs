@@ -1,6 +1,6 @@
 import * as T from 'three';
 import { SIZE, FLEET, CARRIER_LENGTH, LETTERS, coordinate, key, createBoard, emptyBoard, shipCells, canPlace,
-  placeShip, removeLastShip, afloat, firingShip, strike, botTarget } from './rules.mjs';
+  placeShip, removeLastShip, afloat, firingShip, strike, botTarget, weaponForLength } from './rules.mjs';
 import { enableSound, playSound, setSoundSettings } from './sound.mjs';
 import { roomRequest, subscribeRoom } from './rooms.mjs';
 
@@ -47,6 +47,35 @@ const ui = Object.fromEntries(['sea', 'own', 'enemy', 'status', 'column', 'row',
   'create-room', 'join-room', 'room-input', 'leave-room', 'room-status', 'enemy-label',
   'copy-code', 'copy-link', 'copy-status', 'battle-result', 'result-title', 'result-description', 'show-fleet']
   .map(id => [id, document.getElementById(id)]));
+const fleetGroups = ['own', 'enemy'].map(side => {
+  const panel = document.getElementById(`${side}-ships`);
+  return [...new Set(FLEET)].map(length => {
+    const group = document.createElement('div');
+    group.className = 'fleet-ship-group';
+    group.setAttribute('role', 'img');
+    const ships = FLEET.filter(decks => decks === length).map(() => {
+      const icon = document.createElement('img');
+      icon.className = 'fleet-ship';
+      icon.alt = '';
+      group.append(icon);
+      return icon;
+    });
+    panel.append(group);
+    return { length, group, ships };
+  });
+});
+
+function updateFleet(groups, remaining, subtract = false) {
+  for (const { length, group, ships } of groups) {
+    const count = remaining.filter(ship => ship.cells.length === length).length;
+    const visible = subtract ? ships.length - count : count;
+    const label = `${length}-палубные корабли: ${visible} из ${ships.length}`;
+    group.title = label;
+    group.setAttribute('aria-label', label);
+    ships.forEach((icon, index) => icon.toggleAttribute('data-unavailable', index >= visible));
+  }
+}
+
 const renderer = new T.WebGLRenderer({ canvas: ui.sea, antialias: true });
 renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
 renderer.setClearColor(0x0a202b);
@@ -514,6 +543,48 @@ function buildShip(field, ship, hostile) {
   return { model, turret, barrel, muzzle };
 }
 
+function renderFleetPreviews() {
+  const preview = new T.WebGLRenderer({ alpha: true, antialias: true });
+  preview.setPixelRatio(2);
+  const scene = new T.Scene();
+  const pieces = new T.Group();
+  scene.add(pieces, new T.HemisphereLight(0xe4f8ff, 0x637985, 2.3));
+  const light = new T.DirectionalLight(0xffedda, 2);
+  light.position.set(3, 5, 4);
+  scene.add(light);
+  const camera = new T.OrthographicCamera();
+  camera.position.set(0, 2.2, 8);
+  camera.lookAt(0, .35, 0);
+
+  fleetGroups.forEach((groups, side) => {
+    for (const { length, ships } of groups) {
+      const cells = shipCells({ x: 0, z: 0 }, length, true);
+      const ship = { cells, horizontal: true, weapon: weaponForLength(length) };
+      const { model } = buildShip({ pieces }, ship, side === 1);
+      model.position.set(0, 0, 0);
+      model.visible = true;
+      const width = length * 18 + 6;
+      const height = 24;
+      camera.left = -width / 36;
+      camera.right = width / 36;
+      camera.top = height / 36;
+      camera.bottom = -height / 36;
+      camera.updateProjectionMatrix();
+      preview.setSize(width, height, false);
+      preview.render(scene, camera);
+      const src = preview.domElement.toDataURL();
+      for (const icon of ships) {
+        icon.width = width;
+        icon.height = height;
+        icon.src = src;
+      }
+      pieces.remove(model);
+    }
+  });
+  preview.dispose();
+  preview.forceContextLoss();
+}
+
 function rockShips(field, seconds) {
   for (const [ship, { model }] of field.models) {
     if (!model.visible || ship.hits >= ship.cells.length) continue;
@@ -644,9 +715,13 @@ function refresh() {
     shipView.value = '';
     resize();
   }
-  ui.own.textContent = `${afloat(player.board).length} / ${FLEET.length}`;
-  const enemyCount = room && !ended ? FLEET.length - rival.board.ships.length : afloat(rival.board).length;
+  const hiddenFleet = Boolean(room && !ended);
+  const enemyShips = hiddenFleet ? rival.board.ships : afloat(rival.board);
+  ui.own.textContent = `${available.length} / ${FLEET.length}`;
+  const enemyCount = hiddenFleet ? FLEET.length - enemyShips.length : enemyShips.length;
   ui.enemy.textContent = `${enemyCount} / ${FLEET.length}`;
+  updateFleet(fleetGroups[0], available);
+  updateFleet(fleetGroups[1], enemyShips, hiddenFleet);
   const valid = !rival.board.shots.has(key(selection.x, selection.z));
   if (locked || ended) {
     targetClicked = false;
@@ -1430,6 +1505,7 @@ function resize() {
   renderer.setSize(width, height, false);
 }
 new ResizeObserver(resize).observe(ui.sea);
+renderFleetPreviews();
 start();
 const inviteCode = new URLSearchParams(location.search).get('room')?.trim().toUpperCase();
 if (/^[0-9A-F]{8}$/.test(inviteCode ?? '')) {

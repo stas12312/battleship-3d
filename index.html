@@ -3,7 +3,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Северный рейд · Морской бой 3D</title>
-<link rel="stylesheet" href="./style.css?v=result">
+<link rel="stylesheet" href="./style.css?v=fleet-models">
 <script type="importmap">{"imports":{"three":"./vendor/three.module.js"}}</script>
 <header>
   <div class="brand"><span class="emblem" aria-hidden="true">◎</span><div><small>МОРСКОЙ БОЙ 3D</small><h1>Северный рейд</h1></div></div>
@@ -32,8 +32,6 @@
     <span id="copy-status" role="status"></span>
   </section>
   <section id="arena" aria-label="Поля боя">
-    <div class="fleet own"><span>СВОЙ ФЛОТ</span><strong id="own"></strong></div>
-    <div class="fleet enemy"><span id="enemy-label">ФЛОТ БОТА</span><strong id="enemy"></strong></div>
     <canvas id="sea" tabindex="0" aria-label="Поле боя" aria-describedby="help"></canvas>
     <div id="battle-result" hidden>
       <section class="result-card" aria-labelledby="result-title">
@@ -55,6 +53,16 @@
       </div>
       <label id="ship-control" hidden>Корабль <select id="ship-view"><option value="">Общий вид</option></select></label>
       <button id="fire" disabled hidden>Огонь</button>
+    </div>
+  </section>
+  <section class="fleet-panel" aria-label="Оставшиеся корабли">
+    <div class="fleet" role="group" aria-labelledby="own-label">
+      <div class="fleet-heading"><span id="own-label">СВОЙ ФЛОТ</span><strong id="own"></strong></div>
+      <div class="fleet-ships" id="own-ships"></div>
+    </div>
+    <div class="fleet enemy" role="group" aria-labelledby="enemy-label">
+      <div class="fleet-heading"><span id="enemy-label">ФЛОТ БОТА</span><strong id="enemy"></strong></div>
+      <div class="fleet-ships" id="enemy-ships"></div>
     </div>
   </section>
   <p id="help">Выберите клетку на поле бота или задайте координаты. Попадание даёт ещё один выстрел. Потопленный корабль открывает соседние клетки.</p>
