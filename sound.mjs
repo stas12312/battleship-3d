@@ -1,5 +1,7 @@
 let audio;
 let noise;
+let fireworkBursts;
+let lastFirework = -1;
 let masterGain;
 let musicGain;
 let outputLevel = 1;
@@ -147,8 +149,57 @@ function playGunshot(start) {
   boom.stop(start + .39);
 }
 
+const fireworkSounds = [
+  { crack: .36, rumble: .15, pitch: 43, tail: .085, sparks: 17 },
+  { crack: .48, rumble: .06, pitch: 61, tail: .055, sparks: 7 },
+  { crack: .26, rumble: .23, pitch: 36, tail: .115, sparks: 11 },
+  { crack: .32, rumble: .11, pitch: 52, tail: .075, sparks: 24 }
+];
+
+function createFireworkBurst(context, { crack, rumble, pitch, tail, sparks }) {
+  const rate = context.sampleRate;
+  const buffer = context.createBuffer(1, Math.ceil(.85 * rate), rate);
+  const samples = buffer.getChannelData(0);
+  let lowNoise = 0;
+  for (let i = 0; i < samples.length; i++) {
+    const time = i / rate;
+    const white = Math.random() * 2 - 1;
+    lowNoise += .045 * (white - lowNoise);
+    const phase = 2 * Math.PI * (pitch * time + 2.4 * (1 - Math.exp(-time / .05)));
+    samples[i] = Math.min(1, time / .001) * (
+      white * crack * Math.exp(-time / .009) +
+      (lowNoise * .32 + Math.sin(phase) * rumble) * Math.exp(-time / tail)
+    );
+  }
+
+  for (let i = 0; i < sparks; i++) {
+    const onset = .055 + (i + Math.random()) * .025;
+    const offset = Math.round(onset * rate);
+    const level = (.075 + Math.random() * .12) * Math.exp(-onset / .33);
+    const decay = .0014 + Math.random() * .0025;
+    let previous = 0;
+    for (let j = 0; j < .024 * rate; j++) {
+      const white = Math.random() * 2 - 1;
+      samples[offset + j] += (white - previous) * level * Math.exp(-j / (rate * decay));
+      previous = white;
+    }
+  }
+  return buffer;
+}
+
 export function playSound(name) {
   if (!audio || audio.state === 'closed' || outputLevel === 0) return;
+  if (name === 'firework') {
+    fireworkBursts ??= fireworkSounds.map(effect => createFireworkBurst(audio, effect));
+    const offset = 1 + Math.floor(Math.random() * (fireworkBursts.length - 1));
+    lastFirework = (lastFirework + offset) % fireworkBursts.length;
+    const burst = audio.createBufferSource();
+    burst.buffer = fireworkBursts[lastFirework];
+    burst.playbackRate.value = .92 + Math.random() * .17;
+    burst.connect(masterGain);
+    burst.start();
+    return;
+  }
   if (!noise) {
     noise = audio.createBuffer(1, audio.sampleRate, audio.sampleRate);
     const samples = noise.getChannelData(0);

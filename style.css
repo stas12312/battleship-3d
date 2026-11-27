@@ -25,13 +25,16 @@ button:disabled{opacity:.47;cursor:default}
 #turn-status:empty{display:none}
 #turn-status[data-turn="player"]{color:#8ef0ad;border-color:#60bc7c}
 #turn-status[data-turn="opponent"]{color:#ff9b9b;border-color:#df7474}
-#battle-result{position:absolute;z-index:2;inset:0;display:grid;place-items:center;padding:16px;background:#07131cbf}
+#battle-result{position:absolute;z-index:2;inset:0;display:grid;place-items:center;padding:16px;background:#07131c45}
 #battle-result[hidden]{display:none}
 .result-card{width:min(100%,460px);padding:clamp(18px,4vw,32px);text-align:center;border:1px solid var(--result-color);border-radius:16px;background:#10232e;box-shadow:0 12px 40px #07131c;--result-color:#ffad97}
 .result-card[data-won="true"]{--result-color:#a2e9e2}
 #result-title{margin:0;color:var(--result-color);font-size:clamp(2rem,7vw,4rem);line-height:1.05}
 #result-description{margin:12px 0 20px;color:#eef8fa}
-#show-fleet{background:var(--result-color);color:#07131c}
+.result-actions{display:grid;grid-template-columns:minmax(0,auto);justify-content:center}
+.result-actions button{background:var(--result-color);color:#07131c}
+#fleet-review-actions{position:absolute;z-index:2;bottom:clamp(12px,6%,40px);left:50%;transform:translateX(-50%)}
+#fleet-restart{background:#a2e9e2;color:#07131c;white-space:nowrap}
 .grid-labels{position:absolute;z-index:1;inset:0;pointer-events:none;color:#e0f5f7;font:650 clamp(10px,1.4vw,13px)/1 system-ui,sans-serif;font-variant-numeric:tabular-nums;text-shadow:0 1px 3px #07131c}
 .grid-labels span{position:absolute;white-space:nowrap}
 .column-label{transform:translate(-50%,calc(-100% - 4px))}
@@ -48,7 +51,14 @@ button:disabled{opacity:.47;cursor:default}
 .command{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:16px 20px;background:#10232e;border:1px solid var(--border);border-top:0}
 #status{margin:5px 0 0;font-weight:700}
 #fire{background:var(--accent);color:#231609;border:0;min-width:90px}
-#help{color:var(--muted);font-size:.9rem;margin:12px 0 20px}
+.help{margin:12px 0 20px;padding:14px clamp(12px,2vw,20px);border:1px solid var(--border);border-radius:12px;background:#0c1d27}
+.help h2{margin:0 0 10px;font-size:1rem}
+.help-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,20rem),1fr));gap:12px 24px}
+.help h3{margin:0 0 6px;font-size:.9rem;color:#a2e9e2}
+.help ul{display:grid;gap:5px;margin:0;padding-inline-start:1.1rem;color:var(--muted);font-size:.9rem;line-height:1.5}
+.help strong,.help kbd{color:#eef8fa}
+.help kbd{padding:0 4px;border:1px solid var(--border);border-radius:4px;background:#172d37}
+#help:empty{display:none}
 #error{position:absolute;inset:35% 10% auto;text-align:center}
 @media(max-width:650px){
   header,main{width:calc(100% - 24px)}header{padding:12px 0}.emblem{display:none}
@@ -61,5 +71,8 @@ button:disabled{opacity:.47;cursor:default}
 .controls[hidden]{display:none}
 #begin{background:var(--accent);color:#231609}
 .room{margin:0 0 12px;color:var(--muted)}
+#effect-test{margin:0 0 12px;color:var(--muted)}
+#effect-test summary{width:fit-content;cursor:pointer}
+#effect-test .controls{margin-top:8px}
 .room [hidden]{display:none}
 .room input{background:#10232e;color:#eef8fa;border:1px solid var(--border);border-radius:7px;padding:8px;font:inherit;text-transform:uppercase}

@@ -3,7 +3,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Северный рейд · Морской бой 3D</title>
-<link rel="stylesheet" href="./style.css?v=turn-colors">
+<link rel="stylesheet" href="./style.css?v=effect-tests">
 <script type="importmap">{"imports":{"three":"./vendor/three.module.js"}}</script>
 <header>
   <div class="brand"><span class="emblem" aria-hidden="true">◎</span><div><small>МОРСКОЙ БОЙ 3D</small><h1>Северный рейд</h1></div></div>
@@ -35,15 +35,28 @@
     <span id="room-status" role="status"></span>
     <span id="copy-status" role="status"></span>
   </section>
+  <details id="effect-test" hidden>
+    <summary>Тестовый режим</summary>
+    <div class="controls">
+      <button id="quick-win" type="button">Быстрая победа</button>
+      <button id="quick-loss" type="button">Быстрое поражение</button>
+    </div>
+  </details>
   <section id="arena" aria-label="Поля боя">
-    <canvas id="sea" tabindex="0" aria-label="Поле боя" aria-describedby="help" title="Для перемещения камеры зажмите левую кнопку мыши и потяните или используйте WASD. Колёсико меняет масштаб. В виде с корабля зажмите правую кнопку и потяните, чтобы повернуть камеру."></canvas>
+    <canvas id="sea" tabindex="0" aria-label="Поле боя" aria-describedby="help"></canvas>
     <div id="turn-status" role="status"></div>
     <div id="battle-result" hidden>
       <section class="result-card" aria-labelledby="result-title">
         <h2 id="result-title"></h2>
         <p id="result-description"></p>
-        <button id="show-fleet" type="button">Посмотреть расстановку противника</button>
+        <div class="controls result-actions">
+          <button id="show-fleet" type="button">Посмотреть расстановку противника</button>
+          <button id="result-restart" type="button">Новый бой</button>
+        </div>
       </section>
+    </div>
+    <div id="fleet-review-actions" hidden>
+      <button id="fleet-restart" type="button">Новый бой</button>
     </div>
     <p id="error" hidden></p>
   </section>
@@ -72,7 +85,20 @@
       <div class="fleet-ships" id="enemy-ships"></div>
     </div>
   </section>
-  <p id="help">Выберите клетку на поле бота или задайте координаты. Попадание даёт ещё один выстрел. Потопленный корабль открывает соседние клетки.</p>
+  <section class="help" aria-labelledby="help-title">
+    <h2 id="help-title">Управление</h2>
+    <div class="help-grid">
+      <div id="help"></div>
+      <div>
+        <h3>Камера</h3>
+        <ul>
+          <li><strong>Переместить</strong> — <kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd> или перетаскивание левой кнопкой мыши.</li>
+          <li><strong>Изменить масштаб</strong> — колёсико мыши.</li>
+          <li><strong>Повернуть вид с корабля</strong> — перетаскивание правой кнопкой мыши.</li>
+        </ul>
+      </div>
+    </div>
+  </section>
 </main>
 <script>
   import('./main.mjs').catch(error => {

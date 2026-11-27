@@ -45,7 +45,7 @@ function roomState(room, you, after) {
   const started = Boolean(local.board && opponent?.board);
   return {
     joined: Boolean(opponent), ready: Boolean(local.board),
-    started, turn: room.turn, winner: room.winner,
+    started, turn: room.turn, winner: room.winner, round: room.round,
     ...(room.winner !== null && { opponentFleet: opponent.board.ships }),
     opponentAim: started && room.winner === null && room.turn !== you ? opponent.aim ?? null : null,
     moves: room.moves.slice(after).map(({ attacker, ...move }) =>
@@ -72,7 +72,7 @@ async function api(request, url) {
     let id;
     do { id = randomBytes(4).toString('hex').toUpperCase(); } while (rooms.has(id));
     const host = seat();
-    rooms.set(id, { seats: [host], clients: new Set(), moves: [], turn: 0, winner: null, touched: Date.now() });
+    rooms.set(id, { seats: [host], clients: new Set(), moves: [], turn: 0, winner: null, round: 0, touched: Date.now() });
     return { code: id, token: host.token, you: 0, lanAddress: lanAddresses()[0] };
   }
   const room = rooms.get(code);
@@ -97,6 +97,17 @@ function roomAction(code, room, you, action, method, data, after) {
   const opponent = room.seats[1 - you];
   if (action === 'leave' && method === 'POST') {
     closeRoom(code, room);
+    return {};
+  }
+  if (action === 'restart' && method === 'POST') {
+    if (you !== 0) throw failure(403, 'Начать заново может только владелец комнаты.');
+    if (room.winner === null) throw failure(409, 'Сначала завершите бой.');
+    for (const player of room.seats) player.board = player.aim = null;
+    room.moves.length = 0;
+    room.turn = 0;
+    room.winner = null;
+    room.round++;
+    publish(room);
     return {};
   }
   if (action === 'ready' && method === 'POST') {
@@ -195,9 +206,12 @@ sockets.on('connection', socket => {
       const you = room.seats.findIndex(player => player.token === message.token);
       if (you < 0) { socket.close(4003, 'Invalid token'); return; }
       clearTimeout(authTimeout);
+      let round = message.round;
       let after = Number.isInteger(message.after) ? Math.max(0, Math.min(message.after, room.moves.length)) : 0;
       client = { you, socket, update() {
+        if (round !== room.round) after = 0;
         send({ state: roomState(room, you, after) });
+        round = room.round;
         after = room.moves.length;
       } };
       room.clients.add(client);
@@ -206,7 +220,7 @@ sockets.on('connection', socket => {
       return;
     }
     if (socket.readyState !== socket.OPEN || rooms.get(code) !== room) return;
-    if (!['ready', 'shot', 'aim', 'leave'].includes(message?.action)) return;
+    if (!['ready', 'shot', 'aim', 'leave', 'restart'].includes(message?.action)) return;
     const { action, id, data, after } = message;
     try {
       roomAction(code, room, client.you, action, 'POST', data ?? {}, after);

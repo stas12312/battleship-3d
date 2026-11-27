@@ -15,7 +15,7 @@ export async function roomRequest(action, data, token) {
   return result;
 }
 
-export function subscribeRoom(session, after, onState, onClose) {
+export function subscribeRoom(session, after, round, onState, onClose) {
   const url = new URL('/api/room/live', location.href);
   url.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
   const socket = new WebSocket(url);
@@ -28,7 +28,7 @@ export function subscribeRoom(session, after, onState, onClose) {
     return true;
   };
   socket.addEventListener('open', () => {
-    socket.send(JSON.stringify({ action: 'subscribe', code: session.code, token: session.token, after }));
+    socket.send(JSON.stringify({ action: 'subscribe', code: session.code, token: session.token, after, round }));
   });
   socket.addEventListener('message', event => {
     const message = JSON.parse(event.data);

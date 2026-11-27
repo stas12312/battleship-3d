@@ -53,8 +53,39 @@ document.addEventListener('keydown', enableSound);
 const ui = Object.fromEntries(['sea', 'own', 'enemy', 'status', 'turn-status', 'column', 'row', 'fire', 'restart',
   'coordinate-label', 'placement', 'rotate', 'place', 'cancel-move', 'undo', 'random', 'begin', 'help', 'reset-camera',
   'create-room', 'join-room', 'room-input', 'leave-room', 'room-status', 'enemy-label',
-  'copy-code', 'copy-link', 'copy-status', 'battle-result', 'result-title', 'result-description', 'show-fleet']
+  'copy-code', 'copy-link', 'copy-status', 'battle-result', 'result-title', 'result-description', 'show-fleet',
+  'result-restart', 'fleet-review-actions', 'fleet-restart',
+  'effect-test', 'quick-win', 'quick-loss']
   .map(id => [id, document.getElementById(id)]));
+
+function showHelp(title, actions) {
+  const heading = document.createElement('h3');
+  heading.textContent = title;
+  const list = document.createElement('ul');
+  for (const [action, description] of actions) {
+    const item = document.createElement('li');
+    const label = document.createElement('strong');
+    label.textContent = action;
+    item.append(label, ` — ${description}`);
+    list.append(item);
+  }
+  ui.help.replaceChildren(heading, list);
+}
+
+function showBattleHelp(solo) {
+  const actions = [
+    ['Выбрать корабль', 'кликните по своему кораблю на поле или выберите его в списке.'],
+    ['Прицелиться', 'кликните по клетке противника, задайте координаты или используйте стрелки на поле.'],
+    ['Выстрелить', 'кликните по выбранной клетке ещё раз, нажмите «Огонь», Enter или пробел на поле.'],
+    ['Вернуться к общему виду', 'нажмите Esc.'],
+  ];
+  if (solo) actions.push(
+    ['Авианосец', 'сбрасывает бомбу с самолёта.'],
+    ['Попадание', 'даёт ещё один выстрел. Вокруг потопленного корабля открываются соседние клетки.'],
+  );
+  showHelp('Бой', actions);
+}
+
 const fleetGroups = ['own', 'enemy'].map(side => {
   const panel = document.getElementById(`${side}-ships`);
   return [...new Set(FLEET)].map(length => {
@@ -143,11 +174,12 @@ scene.add(sun);
 
 const clockUniform = { value: 0 };
 const shoreUniform = { value: -7.8 };
+const sceneryExtent = 160;
 const waves = [
   { x: .65, z: .94, speed: .95, height: .095 },
   { x: 1.65, z: -.92, speed: 1.7, height: .035 }
 ];
-const water = new T.Mesh(new T.PlaneGeometry(52, 52, 160, 160), new T.ShaderMaterial({
+const water = new T.Mesh(new T.PlaneGeometry(2 * sceneryExtent, 2 * sceneryExtent, 400, 400), new T.ShaderMaterial({
   uniforms: {
     time: clockUniform,
     shoreZ: shoreUniform,
@@ -250,23 +282,23 @@ scene.add(coast);
 const shoreline = x => .52 * Math.sin(x * .39) + .28 * Math.cos(x * .81);
 function coastalStrip(deep, shallow, height, color, opacity = 1) {
   const outline = new T.Shape();
-  for (let x = -25; x <= 25; x++) {
+  for (let x = -sceneryExtent; x <= sceneryExtent; x++) {
     const z = shoreline(x) + shallow;
-    if (x === -25) outline.moveTo(x, -z);
+    if (x === -sceneryExtent) outline.moveTo(x, -z);
     else outline.lineTo(x, -z);
   }
-  for (let x = 25; x >= -25; x--) outline.lineTo(x, -(shoreline(x) + deep));
+  for (let x = sceneryExtent; x >= -sceneryExtent; x--) outline.lineTo(x, -(shoreline(x) + deep));
   outline.closePath();
   plane(coast, new T.ShapeGeometry(outline), flat(color, opacity), 0, height, 0);
 }
 coastalStrip(-1.6, .30, -.115, 0x3e7172, .62);
 coastalStrip(-.16, .02, -.105, 0x8caca5, .28);
 coastalStrip(-.65, -.05, -.09, 0x788479);
-coastalStrip(-22, -.55, -.08, 0x354c46);
+coastalStrip(-sceneryExtent, -.55, -.08, 0x354c46);
 const cliffStone = metal(0x415651);
 const rockStone = metal(0x69716b);
 const boulder = new T.DodecahedronGeometry(1, 0);
-for (let i = 0; i < 47; i++) {
+for (let i = Math.ceil((24 - sceneryExtent) / 1.04); i <= Math.floor((24 + sceneryExtent) / 1.04); i++) {
   const x = i * 1.04 - 24;
   const front = shoreline(x);
   const rock = addMesh(coast, boulder, rockStone, x, -.07, front - .56 - .24 * Math.cos(i * 2.3));
@@ -665,11 +697,15 @@ const smokePuffCount = 6;
 const smokeLifetime = 2.8;
 const fires = [];
 const animations = [];
+const fireworkColors = [0xffdc72, 0xff719d, 0x77f8e4, 0xb49aff].map(color =>
+  new T.MeshBasicMaterial({ color, toneMapped: false }));
 let generation = 0, locked = true, ended = false, selection = { x: 0, z: 0 };
 let pendingHits = [];
 let placing = true, horizontal = true, placementHover;
 let movingShip, moveHorizontal;
 let botTurn = false;
+const TEST_ROOM_CODE = 'TEST';
+let testRoom = false;
 let room, roomConnecting = false, readyPending = false;
 let roomSocket, roomState, reconnectTimer, sentRoomAim;
 let reconnectDelay = 1000;
@@ -694,7 +730,9 @@ function finishBattle(won, opponentFleet) {
   ui['result-title'].textContent = title;
   ui['result-description'].textContent = description;
   ui['result-title'].parentElement.dataset.won = String(won);
+  ui['fleet-review-actions'].hidden = true;
   ui['battle-result'].hidden = false;
+  celebrateFleet(won ? player : rival);
   tell(`${title} ${description}`);
   refresh();
   ui['show-fleet'].focus({ preventScroll: true });
@@ -706,8 +744,12 @@ ui['show-fleet'].addEventListener('click', () => {
   for (const ship of afloat(rival.board)) rival.models.get(ship).model.visible = true;
   chooseShip(undefined);
   ui['battle-result'].hidden = true;
-  ui.help.textContent = 'Поле противника открыто. Здесь видны все его корабли и результаты выстрелов.';
-  ui.sea.focus();
+  showHelp('После боя', [
+    ['Поле противника', 'показывает все его корабли и результаты выстрелов.'],
+  ]);
+  ui['fleet-review-actions'].hidden = false;
+  const restart = ui['fleet-restart'];
+  (restart.hidden || restart.disabled ? ui.sea : restart).focus({ preventScroll: true });
 });
 
 function placementLength() {
@@ -833,6 +875,7 @@ function loadFleet(field, board) {
 }
 function start() {
   ui['battle-result'].hidden = true;
+  ui['fleet-review-actions'].hidden = true;
   selectedShip = undefined;
   shipView.length = 1;
   resize();
@@ -859,7 +902,12 @@ function start() {
   placementHover = undefined;
   botAim.visible = false;
   select(0, 0);
-  ui.help.textContent = 'Кликните по начальной клетке, чтобы поставить корабль. Чтобы переставить корабль, кликните по нему, затем по новой начальной клетке. Корабль идёт вправо или вниз. Поворот — кнопкой направления или R. Стрелки и Enter работают на поле.';
+  showHelp('Расстановка флота', [
+    ['Поставить корабль', 'кликните по начальной клетке. Корабль займёт клетки справа или снизу.'],
+    ['Переставить корабль', 'кликните по нему, затем по новой начальной клетке. Esc отменяет перенос.'],
+    ['Повернуть корабль', 'нажмите кнопку направления или R (К) на поле.'],
+    ['Управлять с клавиатуры', 'выберите клетку стрелками и подтвердите выбор клавишей Enter или пробелом.'],
+  ]);
   placementStatus();
 }
 function populateShipChoices() {
@@ -874,7 +922,7 @@ function enterBattle() {
   movingShip = undefined;
   placing = locked = false;
   select(0, 0);
-  ui.help.textContent = 'Выберите свой корабль на поле или в списке. Первый клик выбирает цель, повторный по той же клетке — огонь. Авианосец сбрасывает бомбу с самолёта. Esc возвращает общий вид. Попадание даёт ещё один выстрел. Потопленный корабль открывает соседние клетки.';
+  showBattleHelp(true);
   tell('Ваш ход. Выберите цель.');
 }
 
@@ -939,6 +987,57 @@ function animate(ms, step, finish = () => {}) {
   animations.push({ since: performance.now(), ms, step, finish });
 }
 function wait(ms) { return new Promise(resolve => setTimeout(resolve, ms)); }
+
+function celebrateFleet(field) {
+  const ships = afloat(field.board);
+  if (!ships.length) return;
+  const averageDelay = Math.max(500, 2500 / ships.length);
+  const models = ships.map(ship => {
+    const { model } = field.models.get(ship);
+    model.visible = true;
+    if (field === rival) ship.cells.forEach(clearFog);
+    return model;
+  });
+  let launchIndex = 0;
+  const launch = () => {
+    const model = models[launchIndex % models.length];
+    const color = fireworkColors[launchIndex % fireworkColors.length];
+    launchFirework(model, color);
+    launchIndex++;
+    const delay = averageDelay * (.6 + Math.random() * .8);
+    animate(delay, () => {}, launch);
+  };
+  animate(250, () => {}, launch);
+}
+
+function launchFirework(model, color) {
+  const origin = effects.worldToLocal(model.localToWorld(new T.Vector3(0, .55, 0)));
+  const rocket = addMesh(effects, sphere, color, origin.x, origin.y, origin.z);
+  rocket.scale.set(.075, .24, .075);
+  const drift = (Math.random() - .5) * 1.2;
+  const height = 3 + Math.random() * 1.5;
+  animate(620, t => {
+    rocket.position.set(origin.x + drift * t, origin.y + height * t, origin.z);
+  }, () => {
+    rocket.removeFromParent();
+    playSound('firework');
+    const burst = new T.Group();
+    burst.position.copy(rocket.position);
+    effects.add(burst);
+    const sparks = Array.from({ length: 24 }, () => ({
+      mesh: addMesh(burst, sphere, color, 0, 0, 0),
+      velocity: new T.Vector3().randomDirection().multiplyScalar(.65 + Math.random() * .9),
+    }));
+    animate(920, t => {
+      const spread = 1 - (1 - t) ** 2;
+      for (const { mesh, velocity } of sparks) {
+        mesh.position.copy(velocity).multiplyScalar(spread);
+        mesh.position.y -= .65 * t ** 2;
+        mesh.scale.setScalar(.1 * (1 - t));
+      }
+    }, () => burst.removeFromParent());
+  });
+}
 
 function impact(target, hit) {
   const group = new T.Group();
@@ -1079,7 +1178,7 @@ function flyAirstrike(field, carrier, destination, targetOnField, target, onImpa
   const turnaround = new T.CubicBezierCurve3(release, new T.Vector3(), new T.Vector3(), turn);
   const approach = new T.CubicBezierCurve3(turn, new T.Vector3(), new T.Vector3(), touchdown);
   outbound.arcLengthDivisions = turnaround.arcLengthDivisions = approach.arcLengthDivisions = 48;
-  const duration = 4800, fallDuration = 480;
+  const duration = 3200, fallDuration = 480;
   let bombLanded = false;
   animate(duration, t => {
     destination.group.localToWorld(target.copy(targetOnField));
@@ -1268,6 +1367,34 @@ function shoot() {
   fireFrom(player, rival, cell, outcome => resolveShot(player, rival, cell, outcome, token));
 }
 
+function previewBattleResult(won) {
+  if (!testRoom) return;
+  enableSound();
+  start();
+  loadFleet(player, createBoard());
+  enterBattle();
+  const shooter = won ? player : rival;
+  const destination = won ? rival : player;
+  const finalCell = destination.board.ships.at(-1).cells.at(-1);
+  for (const ship of destination.board.ships) {
+    for (const cell of ship.cells) {
+      if (cell === finalCell) continue;
+      const result = strike(destination.board, cell);
+      mark(destination, cell, result);
+      if (result.sunk) sinkShip(destination, ship);
+    }
+  }
+  showHelp('Тестовый режим', [
+    ['Быстрая победа и быстрое поражение', 'запускают последний выстрел в новом одиночном бою.'],
+    ['Новый бой', 'возвращает к расстановке флота.'],
+  ]);
+  botTurn = !won;
+  locked = true;
+  refresh();
+  const token = generation;
+  fireFrom(shooter, destination, finalCell, outcome => resolveShot(shooter, destination, finalCell, outcome, token));
+}
+
 for (let i = 0; i < SIZE; i++) {
   ui.column.add(new Option(LETTERS[i], i));
   ui.row.add(new Option(i + 1, i));
@@ -1276,7 +1403,24 @@ for (const input of [ui.column, ui.row]) {
   input.addEventListener('change', () => select(Number(ui.column.value), Number(ui.row.value)));
 }
 ui.fire.addEventListener('click', shoot);
-ui.restart.addEventListener('click', () => { if (!room) start(); });
+const restartButtons = [ui.restart, ui['result-restart'], ui['fleet-restart']];
+async function restartBattle() {
+  if (!room) { start(); return; }
+  if (room.you !== 0 || !ended || !roomConnected || ui.restart.disabled) return;
+  const session = room;
+  const round = roomState.round;
+  for (const button of restartButtons) button.disabled = true;
+  try {
+    await roomSocket.request('restart');
+  } catch (error) {
+    if (room === session && roomState?.round === round) {
+      roomControls(error.message);
+    }
+  }
+}
+for (const button of restartButtons) button.addEventListener('click', restartBattle);
+ui['quick-win'].addEventListener('click', () => previewBattleResult(true));
+ui['quick-loss'].addEventListener('click', () => previewBattleResult(false));
 function rotatePlacement() {
   if (ui.rotate.disabled) return;
   if (movingShip) moveHorizontal = !moveHorizontal;
@@ -1310,11 +1454,17 @@ ui.random.addEventListener('click', () => {
 ui.begin.addEventListener('click', beginBattle);
 
 function roomControls(message = '') {
-  ui['create-room'].hidden = ui['join-room'].hidden = Boolean(room);
-  ui.restart.hidden = Boolean(room);
-  ui['leave-room'].hidden = ui['copy-code'].hidden = ui['copy-link'].hidden = !room;
+  ui['create-room'].hidden = ui['join-room'].hidden = Boolean(room || testRoom);
+  for (const button of restartButtons) {
+    button.hidden = Boolean(room) && (room.you !== 0 || !ended);
+    button.disabled = Boolean(room) && !roomConnected;
+    button.textContent = room ? 'Начать заново' : 'Новый бой';
+  }
+  ui['effect-test'].hidden = !testRoom;
+  ui['leave-room'].hidden = !room && !testRoom;
+  ui['copy-code'].hidden = ui['copy-link'].hidden = !room;
   ui['enemy-label'].textContent = room ? 'ФЛОТ СОПЕРНИКА' : 'ФЛОТ БОТА';
-  ui['room-status'].textContent = room ? `Ключ: ${room.code} · ${message}` : message;
+  ui['room-status'].textContent = room ? `Ключ: ${room.code} · ${message}` : testRoom ? 'Ключ: test' : message;
 }
 
 function inviteLink(session) {
@@ -1355,18 +1505,24 @@ async function copyRoomInvite(link) {
 }
 
 async function connectRoom(action, code) {
-  if (room || roomConnecting) return;
+  if (room || roomConnecting || testRoom) return;
   roomConnecting = true;
   try {
-    room = await roomRequest(action, { code });
+    testRoom = action === 'join' && code?.trim().toUpperCase() === TEST_ROOM_CODE;
+    if (!testRoom) room = await roomRequest(action, { code });
     const url = new URL(location.href);
     if (url.searchParams.has('room')) {
       url.searchParams.delete('room');
       history.replaceState(null, '', url);
     }
-    roomControls('Расставьте флот');
     start();
-    openRoomSocket(room);
+    roomControls(testRoom ? '' : 'Расставьте флот');
+    if (testRoom) {
+      ui['effect-test'].open = true;
+      ui['quick-win'].focus({ preventScroll: true });
+    } else {
+      openRoomSocket(room);
+    }
   } catch (error) {
     roomControls(error.message);
   } finally {
@@ -1380,6 +1536,7 @@ function exitRoom(message = '', notify = true) {
     roomRequest('leave', { code: session.code }, session.token).catch(() => {});
   }
   room = undefined;
+  testRoom = false;
   clearTimeout(reconnectTimer);
   roomSocket?.close();
   roomSocket = roomState = sentRoomAim = undefined;
@@ -1393,25 +1550,32 @@ function exitRoom(message = '', notify = true) {
 }
 
 function openRoomSocket(session) {
-  roomSocket = subscribeRoom(session, roomReceived, state => {
-    if (room !== session || ended) return;
+  roomSocket = subscribeRoom(session, roomReceived, roomState?.round, state => {
+    if (room !== session) return;
     roomConnected = true;
     reconnectDelay = 1000;
+    if (roomState && roomState.round !== state.round) {
+      roomCursor = roomReceived = roomMoves.length = 0;
+      readyPending = roomAnimating = shotPending = false;
+      sentRoomAim = undefined;
+      start();
+    }
     roomState = state;
     roomMoves.push(...state.moves);
     roomReceived += state.moves.length;
+    if (ended) roomControls('Бой завершён');
     syncRoom();
   }, code => {
-    if (room !== session || ended) return;
+    if (room !== session) return;
     roomConnected = false;
     sentRoomAim = undefined;
-    if (roomState?.winner != null) { syncRoom(); return; }
     if (code === 4004 || code === 4003) {
       exitRoom('Комната закрыта.', false);
       return;
     }
     if (!roomAnimating) botAim.visible = false;
     locked = true;
+    syncRoom();
     refresh();
     roomControls('Связь прервана. Подключаемся снова…');
     reconnectTimer = setTimeout(() => openRoomSocket(session), reconnectDelay);
@@ -1478,8 +1642,8 @@ function syncRoom() {
   }
   if (state.winner !== null) {
     botAim.visible = false;
-    roomControls('Бой завершён');
     finishBattle(state.winner === session.you, state.opponentFleet);
+    roomControls(roomConnected ? 'Бой завершён' : 'Связь прервана. Подключаемся снова…');
     return;
   }
   locked = !roomConnected || shotPending || state.turn !== session.you;
@@ -1487,7 +1651,7 @@ function syncRoom() {
   const targetCell = roomConnected && state.opponentAim;
   botAim.visible = Boolean(targetCell);
   if (targetCell) botAim.position.set(center(targetCell.x), 0, center(targetCell.z));
-  ui.help.textContent = 'Выберите свой корабль на поле или в списке. Первый клик выбирает цель, повторный по той же клетке — огонь. Esc возвращает общий вид.';
+  showBattleHelp(false);
   if (roomConnected && !shotPending) tell(locked ? 'Ход соперника.' : 'Ваш ход. Выберите цель.');
   refresh();
 }
@@ -1544,12 +1708,14 @@ ui.sea.addEventListener('lostpointercapture', event => {
 });
 function panCamera(dx, dy) {
   const pan = selectedShip ? bridgePan : overviewPan;
+  const maxX = selectedShip ? 3 : 12;
+  const maxY = selectedShip ? 2 : 6;
   const depth = selectedShip ? bridgePanDepth : 1;
   const { clientWidth: width, clientHeight: height } = ui.sea;
   if (!width || !height) return;
   const projection = camera.projectionMatrix.elements;
-  pan.x += 2 * depth * dx / (width * projection[0]);
-  pan.y += 2 * depth * dy / (height * projection[5]);
+  pan.x = T.MathUtils.clamp(pan.x + 2 * depth * dx / (width * projection[0]), -maxX, maxX);
+  pan.y = T.MathUtils.clamp(pan.y + 2 * depth * dy / (height * projection[5]), -maxY, maxY);
   updateView();
 }
 ui.sea.addEventListener('pointermove', event => {
@@ -1729,7 +1895,7 @@ new ResizeObserver(resize).observe(ui.sea);
 renderFleetPreviews();
 start();
 const inviteCode = new URLSearchParams(location.search).get('room')?.trim().toUpperCase();
-if (/^[0-9A-F]{8}$/.test(inviteCode ?? '')) {
+if (inviteCode === TEST_ROOM_CODE || /^[0-9A-F]{8}$/.test(inviteCode ?? '')) {
   ui['room-input'].value = inviteCode;
   connectRoom('join', inviteCode);
 }
