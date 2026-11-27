@@ -4,11 +4,12 @@ body{margin:0;min-height:100dvh;background:radial-gradient(ellipse at top,#142c3
 header,main{width:min(1320px,100% - 40px);margin:auto}
 header{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;padding:22px 0;gap:16px}
 .brand,.controls{display:flex;align-items:center;gap:14px}
+header > .controls,.sound-controls{flex-wrap:wrap}
 .sound-controls{color:var(--muted);font-size:.9rem}
 .sound-controls label{display:flex;align-items:center;gap:6px}
 .sound-controls input{margin:0;accent-color:var(--accent)}
 .volume-control input{width:clamp(64px,15vw,120px)}
-#volume-value{min-width:4ch;text-align:right;font-variant-numeric:tabular-nums}
+.volume-control span{min-width:4ch;text-align:right;font-variant-numeric:tabular-nums}
 .emblem{display:grid;place-items:center;width:47px;height:47px;border:1px solid #4b8490;color:#99e6e2;border-radius:50%;font-size:33px}
 small,.fleet-heading span{letter-spacing:.13em;font-size:.75rem;font-weight:750;color:var(--muted)}
 h1{margin:0;font-size:clamp(1.45rem,3vw,2.2rem);letter-spacing:-.045em}
@@ -19,6 +20,11 @@ button:hover:not(:disabled){filter:brightness(1.18)}
 button:disabled{opacity:.47;cursor:default}
 #arena{position:relative;height:clamp(350px,63dvh,670px);overflow:hidden;border:1px solid var(--border);border-radius:16px 16px 0 0;background:#102d38}
 #sea{display:block;width:100%;height:100%;cursor:crosshair;touch-action:manipulation}
+#sea.can-move-ship{cursor:pointer}
+#turn-status{position:absolute;z-index:1;top:12px;left:50%;transform:translateX(-50%);padding:7px 16px;border:1px solid #548b98;border-radius:999px;background:#10232e;color:#eef8fa;font-size:clamp(.85rem,2vw,1.05rem);font-weight:750;white-space:nowrap;pointer-events:none}
+#turn-status:empty{display:none}
+#turn-status[data-turn="player"]{color:#8ef0ad;border-color:#60bc7c}
+#turn-status[data-turn="opponent"]{color:#ff9b9b;border-color:#df7474}
 #battle-result{position:absolute;z-index:2;inset:0;display:grid;place-items:center;padding:16px;background:#07131cbf}
 #battle-result[hidden]{display:none}
 .result-card{width:min(100%,460px);padding:clamp(18px,4vw,32px);text-align:center;border:1px solid var(--result-color);border-radius:16px;background:#10232e;box-shadow:0 12px 40px #07131c;--result-color:#ffad97}

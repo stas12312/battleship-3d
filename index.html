@@ -3,16 +3,20 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Северный рейд · Морской бой 3D</title>
-<link rel="stylesheet" href="./style.css?v=fleet-models">
+<link rel="stylesheet" href="./style.css?v=turn-colors">
 <script type="importmap">{"imports":{"three":"./vendor/three.module.js"}}</script>
 <header>
   <div class="brand"><span class="emblem" aria-hidden="true">◎</span><div><small>МОРСКОЙ БОЙ 3D</small><h1>Северный рейд</h1></div></div>
   <div class="controls">
     <button id="restart" type="button">Новый бой</button>
     <div class="controls sound-controls" role="group" aria-label="Настройки звука">
-      <label class="volume-control" for="volume">Громкость
+      <label class="volume-control" for="volume">Эффекты
         <input id="volume" type="range" min="0" max="100" value="100">
         <span id="volume-value" aria-hidden="true">100%</span>
+      </label>
+      <label class="volume-control" for="music-volume">Музыка
+        <input id="music-volume" type="range" min="0" max="100" value="25">
+        <span id="music-volume-value" aria-hidden="true">25%</span>
       </label>
       <label><input id="mute" type="checkbox"> Без звука</label>
     </div>
@@ -32,7 +36,8 @@
     <span id="copy-status" role="status"></span>
   </section>
   <section id="arena" aria-label="Поля боя">
-    <canvas id="sea" tabindex="0" aria-label="Поле боя" aria-describedby="help"></canvas>
+    <canvas id="sea" tabindex="0" aria-label="Поле боя" aria-describedby="help" title="Для перемещения камеры зажмите левую кнопку мыши и потяните или используйте WASD. Колёсико меняет масштаб. В виде с корабля зажмите правую кнопку и потяните, чтобы повернуть камеру."></canvas>
+    <div id="turn-status" role="status"></div>
     <div id="battle-result" hidden>
       <section class="result-card" aria-labelledby="result-title">
         <h2 id="result-title"></h2>
@@ -48,10 +53,12 @@
       <label><span id="coordinate-label">Клетка</span> <select id="column" aria-label="Столбец"></select><select id="row" aria-label="Ряд"></select></label>
       <div class="controls" id="placement" hidden>
         <button id="rotate">Горизонтально</button><button id="place">Поставить</button>
+        <button id="cancel-move" type="button" hidden>Отменить перенос</button>
         <button id="undo">Убрать последний</button><button id="random">Случайно</button>
         <button id="begin">Начать бой</button>
       </div>
       <label id="ship-control" hidden>Корабль <select id="ship-view"><option value="">Общий вид</option></select></label>
+      <button id="reset-camera" type="button">Сбросить камеру</button>
       <button id="fire" disabled hidden>Огонь</button>
     </div>
   </section>

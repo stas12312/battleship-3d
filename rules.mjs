@@ -22,9 +22,12 @@ export const emptyBoard = () => ({ ships: [], occupied: new Map(), shots: new Ma
 export const shipCells = ({ x, z }, length, horizontal) =>
   Array.from({ length }, (_, i) => ({ x: x + (horizontal ? i : 0), z: z + (horizontal ? 0 : i) }));
 
-export function canPlace(board, cells) {
+export function canPlace(board, cells, movingShip) {
   return cells.length > 0 && cells.every(cell => inside(cell.x, cell.z) &&
-    neighborhood(cell).every(({ x, z }) => !board.occupied.has(key(x, z))));
+    neighborhood(cell).every(({ x, z }) => {
+      const occupant = board.occupied.get(key(x, z));
+      return !occupant || occupant === movingShip;
+    }));
 }
 
 export function placeShip(board, cells, horizontal) {
@@ -39,6 +42,16 @@ export function removeLastShip(board) {
   const ship = board.ships.pop();
   if (ship) for (const { x, z } of ship.cells) board.occupied.delete(key(x, z));
   return ship;
+}
+
+export function moveShip(board, ship, cells, horizontal) {
+  if (!board.ships.includes(ship) || cells.length !== ship.cells.length ||
+      !canPlace(board, cells, ship)) return false;
+  for (const { x, z } of ship.cells) board.occupied.delete(key(x, z));
+  ship.cells = cells;
+  ship.horizontal = horizontal;
+  for (const { x, z } of cells) board.occupied.set(key(x, z), ship);
+  return true;
 }
 
 export function createBoard() {

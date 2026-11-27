@@ -1,13 +1,76 @@
 let audio;
 let noise;
 let masterGain;
+let musicGain;
 let outputLevel = 1;
+let musicLevel = .25;
+const musicBoost = 1.2;
 
-export function setSoundSettings(volume, muted) {
+export function setSoundSettings(volume, muted, musicVolume = .25) {
   outputLevel = muted ? 0 : volume;
+  musicLevel = muted ? 0 : musicVolume;
   if (masterGain && audio.state !== 'closed') {
     masterGain.gain.setTargetAtTime(outputLevel, audio.currentTime, .01);
+    musicGain.gain.setTargetAtTime(musicLevel * musicBoost, audio.currentTime, .03);
   }
+}
+
+function createMusic(context) {
+  const sampleRate = 22050;
+  const beat = 60 / 112;
+  const barLength = 4 * beat;
+  const chords = [
+    [38, 50, 53, 57], [38, 50, 53, 57], [34, 46, 50, 53], [36, 48, 52, 55],
+    [38, 50, 53, 57], [34, 46, 50, 53], [31, 43, 46, 50], [33, 45, 49, 52]
+  ];
+  const buffer = context.createBuffer(1, chords.length * barLength * sampleRate, sampleRate);
+  const samples = buffer.getChannelData(0);
+
+  function mixNote(onset, note, duration, level) {
+    const start = Math.round(onset * sampleRate);
+    const frequency = 2 * Math.PI * 440 * 2 ** ((note - 69) / 12);
+    for (let i = 0; i < duration * sampleRate; i++) {
+      const time = i / sampleRate;
+      const envelope = Math.min(1, time / .045) * (1 - time / duration) ** 1.4;
+      const phase = frequency * time;
+      const tone = Math.sin(phase) + .28 * Math.sin(phase * 2) + .12 * Math.sin(phase * 3);
+      samples[(start + i) % samples.length] += tone * envelope * level;
+    }
+  }
+
+  function mixDrum(onset, level) {
+    const start = Math.round(onset * sampleRate);
+    const duration = .3;
+    for (let i = 0; i < duration * sampleRate; i++) {
+      const time = i / sampleRate;
+      const envelope = Math.min(1, time / .008) * (1 - time / duration) ** 3;
+      const phase = 2 * Math.PI * (48 * time + 3 * (1 - Math.exp(-time / .045)));
+      samples[(start + i) % samples.length] += Math.sin(phase) * envelope * level;
+    }
+  }
+
+  chords.forEach((chord, bar) => {
+    const start = bar * barLength;
+    const [bass, root, third, fifth] = chord;
+    const motif = bar % 2 === 0
+      ? [[0, root], [1.5, fifth], [2, third], [3, fifth]]
+      : [[0, fifth], [1, third], [2.5, root], [3, third]];
+
+    for (const [offset, note] of motif) {
+      mixNote(start + offset * beat, note, beat * .95, .028);
+    }
+    for (const offset of [0, 1, 2, 2.5, 3.5]) {
+      mixNote(start + offset * beat, bass, beat * .68, .042);
+    }
+    mixDrum(start, .09);
+    mixDrum(start + 2 * beat, .072);
+    mixDrum(start + 3.5 * beat, .035);
+  });
+
+  const source = context.createBufferSource();
+  source.buffer = buffer;
+  source.loop = true;
+  return source;
 }
 
 export function enableSound() {
@@ -18,7 +81,15 @@ export function enableSound() {
       const output = context.createGain();
       output.gain.value = outputLevel;
       output.connect(context.destination);
+      const music = context.createGain();
+      music.gain.value = 0;
+      music.connect(context.destination);
+      const soundtrack = createMusic(context);
+      soundtrack.connect(music);
+      soundtrack.start();
+      music.gain.setTargetAtTime(musicLevel * musicBoost, context.currentTime, .45);
       masterGain = output;
+      musicGain = music;
       audio = context;
     }
     if (audio.state === 'suspended') audio.resume().catch(() => {});

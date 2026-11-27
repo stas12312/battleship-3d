@@ -1,17 +1,20 @@
 import * as T from 'three';
 import { SIZE, FLEET, CARRIER_LENGTH, LETTERS, coordinate, key, createBoard, emptyBoard, shipCells, canPlace,
-  placeShip, removeLastShip, afloat, firingShip, strike, botTarget, weaponForLength } from './rules.mjs';
+  placeShip, moveShip, removeLastShip, afloat, firingShip, strike, botTarget, weaponForLength } from './rules.mjs';
 import { enableSound, playSound, setSoundSettings } from './sound.mjs';
 import { roomRequest, subscribeRoom } from './rooms.mjs';
 
 const volumeInput = document.getElementById('volume');
 const volumeValue = document.getElementById('volume-value');
+const musicVolumeInput = document.getElementById('music-volume');
+const musicVolumeValue = document.getElementById('music-volume-value');
 const muteInput = document.getElementById('mute');
 const soundSettingsKey = 'north-raid-sound-settings';
 
 try {
   const settings = JSON.parse(localStorage.getItem(soundSettingsKey));
   if (Number.isInteger(settings?.volume)) volumeInput.value = settings.volume;
+  if (Number.isInteger(settings?.musicVolume)) musicVolumeInput.value = settings.musicVolume;
   muteInput.checked = settings?.muted === true;
 } catch {
   // The sound controls still work if storage is unavailable.
@@ -19,11 +22,12 @@ try {
 
 function updateSoundSettings() {
   const volume = volumeInput.valueAsNumber;
-  const muted = muteInput.checked;
-  const percentage = `${volume}%`;
-  setSoundSettings(volume / 100, muted);
-  volumeValue.textContent = percentage;
-  volumeInput.setAttribute('aria-valuetext', percentage);
+  const musicVolume = musicVolumeInput.valueAsNumber;
+  setSoundSettings(volume / 100, muteInput.checked, musicVolume / 100);
+  volumeValue.textContent = `${volume}%`;
+  volumeInput.setAttribute('aria-valuetext', volumeValue.textContent);
+  musicVolumeValue.textContent = `${musicVolume}%`;
+  musicVolumeInput.setAttribute('aria-valuetext', musicVolumeValue.textContent);
 }
 
 function saveSoundSettings() {
@@ -31,6 +35,7 @@ function saveSoundSettings() {
   try {
     localStorage.setItem(soundSettingsKey, JSON.stringify({
       volume: volumeInput.valueAsNumber,
+      musicVolume: musicVolumeInput.valueAsNumber,
       muted: muteInput.checked
     }));
   } catch {
@@ -40,10 +45,13 @@ function saveSoundSettings() {
 
 updateSoundSettings();
 volumeInput.addEventListener('input', saveSoundSettings);
+musicVolumeInput.addEventListener('input', saveSoundSettings);
 muteInput.addEventListener('change', saveSoundSettings);
+document.addEventListener('click', enableSound);
+document.addEventListener('keydown', enableSound);
 
-const ui = Object.fromEntries(['sea', 'own', 'enemy', 'status', 'column', 'row', 'fire', 'restart',
-  'coordinate-label', 'placement', 'rotate', 'place', 'undo', 'random', 'begin', 'help',
+const ui = Object.fromEntries(['sea', 'own', 'enemy', 'status', 'turn-status', 'column', 'row', 'fire', 'restart',
+  'coordinate-label', 'placement', 'rotate', 'place', 'cancel-move', 'undo', 'random', 'begin', 'help', 'reset-camera',
   'create-room', 'join-room', 'room-input', 'leave-room', 'room-status', 'enemy-label',
   'copy-code', 'copy-link', 'copy-status', 'battle-result', 'result-title', 'result-description', 'show-fleet']
   .map(id => [id, document.getElementById(id)]));
@@ -82,11 +90,33 @@ renderer.setClearColor(0x0a202b);
 const scene = new T.Scene();
 const overview = new T.OrthographicCamera();
 const bridge = new T.PerspectiveCamera(50, 1, .1, 110);
+const overviewPan = new T.Vector2();
+const bridgePan = new T.Vector2();
+const bridgeLook = new T.Vector2();
+const bridgeRotation = new T.Euler(0, 0, 0, 'YXZ');
+const panOffset = new T.Vector3();
+let bridgePanDepth;
+let bridgeBasePitch;
+let panDrag;
+let suppressDragClick = false;
 let camera = overview;
 let selectedShip;
 const shipView = document.querySelector('#ship-view');
 shipView.addEventListener('change', () => chooseShip(player.board.ships[shipView.value]));
+ui['reset-camera'].addEventListener('click', () => {
+  overviewPan.set(0, 0);
+  bridgePan.set(0, 0);
+  bridgeLook.set(0, 0);
+  overview.zoom = 1;
+  bridge.zoom = 1;
+  updateView();
+});
 document.addEventListener('keydown', event => {
+  if (event.key === 'Escape' && movingShip && !readyPending) {
+    event.preventDefault();
+    cancelShipMove();
+    ui.sea.focus();
+  }
   if (event.key === 'Escape' && selectedShip) {
     event.preventDefault();
     chooseShip(undefined);
@@ -95,6 +125,10 @@ document.addEventListener('keydown', event => {
 });
 function chooseShip(ship) {
   targetClicked = false;
+  if (ship !== selectedShip) {
+    bridgePan.set(0, 0);
+    bridgeLook.set(0, 0);
+  }
   selectedShip = ship;
   shipView.value = ship ? String(player.board.ships.indexOf(ship)) : '';
   hoverCell = undefined;
@@ -447,12 +481,16 @@ function buildPlane() {
   return plane;
 }
 
-function buildShip(field, ship, hostile) {
-  const model = new T.Group();
+function positionShip(model, ship) {
   const first = ship.cells[0], last = ship.cells.at(-1);
-  const length = ship.cells.length;
   model.position.set((center(first.x) + center(last.x)) / 2, SHIP_HEIGHT, (center(first.z) + center(last.z)) / 2);
   model.rotation.set(0, ship.horizontal ? 0 : -Math.PI / 2, 0, 'YXZ');
+}
+
+function buildShip(field, ship, hostile) {
+  const model = new T.Group();
+  const length = ship.cells.length;
+  positionShip(model, ship);
   field.pieces.add(model);
   const hull = hostile ? materials.hostile : materials.hull;
   addMesh(model, hullGeometry(length), [materials.deck, hull], 0, 0, 0);
@@ -630,6 +668,8 @@ const animations = [];
 let generation = 0, locked = true, ended = false, selection = { x: 0, z: 0 };
 let pendingHits = [];
 let placing = true, horizontal = true, placementHover;
+let movingShip, moveHorizontal;
+let botTurn = false;
 let room, roomConnecting = false, readyPending = false;
 let roomSocket, roomState, reconnectTimer, sentRoomAim;
 let reconnectDelay = 1000;
@@ -670,13 +710,24 @@ ui['show-fleet'].addEventListener('click', () => {
   ui.sea.focus();
 });
 
+function placementLength() {
+  return movingShip?.cells.length ?? (FLEET[player.board.ships.length] || 0);
+}
+
 function proposal(cell = selection) {
-  return shipCells(cell, FLEET[player.board.ships.length] || 0, horizontal);
+  return shipCells(cell, placementLength(), movingShip ? moveHorizontal : horizontal);
+}
+
+function movableShipAt(cell) {
+  if (placing && !readyPending && !movingShip && cell) {
+    return player.board.occupied.get(key(cell.x, cell.z));
+  }
 }
 
 function drawPlacement() {
+  ui.sea.classList.toggle('can-move-ship', Boolean(movableShipAt(placementHover)));
   const cells = placing ? proposal(placementHover || selection) : [];
-  const material = canPlace(player.board, cells) ? placementGood : placementBad;
+  const material = canPlace(player.board, cells, movingShip) ? placementGood : placementBad;
   placementTiles.forEach((tile, i) => {
     const cell = cells[i];
     tile.visible = Boolean(cell && cell.x < SIZE && cell.z < SIZE);
@@ -689,6 +740,10 @@ function drawPlacement() {
 }
 
 function placementStatus() {
+  if (movingShip) {
+    tell(`Корабль ${coordinate(movingShip.cells[0])} выбран. Укажите новую начальную клетку.`);
+    return;
+  }
   const length = FLEET[player.board.ships.length];
   const ship = length === CARRIER_LENGTH ? 'авианосец' : 'корабль';
   tell(length ? `Поставьте ${ship} на ${length} кл.` : 'Флот готов. Можно начинать бой.');
@@ -704,6 +759,27 @@ function select(x, z) {
   refresh();
 }
 function refresh() {
+  let turnLabel = '';
+  let turnOwner = '';
+  if (!placing && !ended) {
+    if (room) {
+      if (roomState?.started && roomState.winner === null) {
+        if (roomConnected) {
+          const ourTurn = roomState.turn === room.you;
+          turnLabel = ourTurn ? 'Ваш ход' : 'Ход соперника';
+          turnOwner = ourTurn ? 'player' : 'opponent';
+        } else {
+          turnLabel = 'Восстанавливаем связь…';
+        }
+      }
+    } else {
+      turnLabel = botTurn ? 'Ход противника' : 'Ваш ход';
+      turnOwner = botTurn ? 'opponent' : 'player';
+    }
+  }
+  const turnStatus = ui['turn-status'];
+  if (turnStatus.textContent !== turnLabel) turnStatus.textContent = turnLabel;
+  if (turnStatus.dataset.turn !== turnOwner) turnStatus.dataset.turn = turnOwner;
   const available = afloat(player.board);
   document.querySelector('#ship-control').hidden = placing;
   shipView.disabled = locked || ended;
@@ -739,10 +815,13 @@ function refresh() {
   ui.placement.hidden = !placing;
   ui.fire.hidden = placing;
   ui['coordinate-label'].textContent = placing ? 'Клетка' : 'Цель';
-  ui.rotate.textContent = horizontal ? 'Горизонтально' : 'Вертикально';
-  ui.rotate.disabled = (FLEET[player.board.ships.length] || 0) < 2;
-  ui.place.disabled = player.board.ships.length === FLEET.length;
-  ui.undo.disabled = !player.board.ships.length;
+  ui.rotate.textContent = (movingShip ? moveHorizontal : horizontal) ? 'Горизонтально' : 'Вертикально';
+  ui.rotate.disabled = readyPending || placementLength() < 2;
+  ui.place.textContent = movingShip ? 'Переставить' : 'Поставить';
+  ui.place.disabled = readyPending || !placementLength();
+  ui['cancel-move'].hidden = !movingShip;
+  ui['cancel-move'].disabled = readyPending;
+  ui.undo.disabled = readyPending || !player.board.ships.length;
   ui.begin.disabled = readyPending || (room && !roomConnected) || player.board.ships.length !== FLEET.length;
   drawPlacement();
   sendRoomAim();
@@ -775,10 +854,12 @@ function start() {
   pendingHits = [];
   ended = false;
   placing = locked = horizontal = true;
+  movingShip = undefined;
+  botTurn = false;
   placementHover = undefined;
   botAim.visible = false;
   select(0, 0);
-  ui.help.textContent = 'Кликните по начальной клетке своего поля. Корабль идёт вправо или вниз. Поворот — кнопкой направления или R. Стрелки и Enter работают на поле.';
+  ui.help.textContent = 'Кликните по начальной клетке, чтобы поставить корабль. Чтобы переставить корабль, кликните по нему, затем по новой начальной клетке. Корабль идёт вправо или вниз. Поворот — кнопкой направления или R. Стрелки и Enter работают на поле.';
   placementStatus();
 }
 function populateShipChoices() {
@@ -790,6 +871,7 @@ function populateShipChoices() {
 function enterBattle() {
   if (!placing || player.board.ships.length !== FLEET.length) return;
   populateShipChoices();
+  movingShip = undefined;
   placing = locked = false;
   select(0, 0);
   ui.help.textContent = 'Выберите свой корабль на поле или в списке. Первый клик выбирает цель, повторный по той же клетке — огонь. Авианосец сбрасывает бомбу с самолёта. Esc возвращает общий вид. Попадание даёт ещё один выстрел. Потопленный корабль открывает соседние клетки.';
@@ -814,14 +896,42 @@ async function beginBattle() {
   }
 }
 
+function cancelShipMove() {
+  movingShip = placementHover = undefined;
+  refresh();
+  placementStatus();
+}
+
+function activatePlacementCell() {
+  if (readyPending) return;
+  const ship = movableShipAt(selection);
+  if (ship) {
+    movingShip = ship;
+    moveHorizontal = ship.horizontal;
+    placementHover = undefined;
+    select(ship.cells[0].x, ship.cells[0].z);
+    placementStatus();
+    return;
+  }
+  placeAtSelection();
+}
+
 function placeAtSelection() {
-  if (!placing || readyPending || player.board.ships.length === FLEET.length) return;
-  const ship = placeShip(player.board, proposal(), horizontal);
+  if (!placing || readyPending || !placementLength()) return;
+  const cells = proposal();
+  const ship = movingShip
+    ? (moveShip(player.board, movingShip, cells, moveHorizontal) ? movingShip : undefined)
+    : placeShip(player.board, cells, horizontal);
   if (!ship) {
     tell('Корабль должен целиком помещаться на поле и не касаться других.');
     return;
   }
-  player.models.set(ship, buildShip(player, ship, false));
+  if (movingShip) {
+    positionShip(player.models.get(ship).model, ship);
+    movingShip = undefined;
+  } else {
+    player.models.set(ship, buildShip(player, ship, false));
+  }
   refresh();
   placementStatus();
 }
@@ -936,7 +1046,21 @@ function aimTurret(gun, worldTarget) {
   if (dx || dz) gun.turret.rotation.y = Math.atan2(-dz, dx);
 }
 
-function flyAirstrike(field, carrier, destination, targetOnField, target, onImpact) {
+function fogLaunchPoint(field) {
+  let closest;
+  let distance = Infinity;
+  for (const [index, cloud] of field.fog.entries()) {
+    if (!cloud.visible || field.board.shots.has(index)) continue;
+    const { x, z } = cloud.position;
+    const distanceSquared = x * x + z * z;
+    if (distanceSquared >= distance) continue;
+    closest = cloud;
+    distance = distanceSquared;
+  }
+  return closest?.position.clone();
+}
+
+function flyAirstrike(field, carrier, destination, targetOnField, target, onImpact, originOnField) {
   const plane = buildPlane();
   plane.scale.setScalar(carrier ? .67 : 1);
   effects.add(plane);
@@ -965,7 +1089,7 @@ function flyAirstrike(field, carrier, destination, targetOnField, target, onImpa
       carrier.model.localToWorld(bow.set(CARRIER_LENGTH / 2 - .45, .32, -.1));
       carrier.model.localToWorld(touchdown.set(.4 - CARRIER_LENGTH / 2, .32, -.1));
     } else {
-      field.group.localToWorld(parked);
+      field.group.localToWorld(parked.copy(originOnField));
       forward.copy(target).sub(parked).setY(0).normalize();
       bow.copy(parked).addScaledVector(forward, 1.4);
       touchdown.copy(parked).addScaledVector(forward, -.45);
@@ -1044,12 +1168,15 @@ function fireFrom(field, destination, cell, finish, remoteResult, move) {
     if (result.sunk) sinkShip(destination, result.ship);
     finish(result);
   };
-  if (airstrike) {
-    flyAirstrike(field, gun, destination, targetOnField, target, land);
+  const originOnField = field === rival ? fogLaunchPoint(field) : new T.Vector3(0, .55, 0);
+  if (!originOnField) {
+    land();
     return;
   }
-  // Show enemy launches from the center of their field to keep ship positions hidden.
-  const originOnField = new T.Vector3(0, .55, 0);
+  if (airstrike) {
+    flyAirstrike(field, gun, destination, targetOnField, target, land, originOnField);
+    return;
+  }
   if (gun) {
     if (!rocket) aimTurret(gun, target);
     field.group.worldToLocal(gun.muzzle.getWorldPosition(originOnField));
@@ -1104,7 +1231,8 @@ function resolveShot(shooter, destination, cell, result, token) {
     } else pendingHits.push(cell);
   }
   const nextHuman = human === result.hit;
-  tell(`${coordinate(cell)} · ${summary}. ${nextHuman ? 'Ваш ход.' : 'Ход бота.'}`);
+  botTurn = !nextHuman;
+  tell(`${coordinate(cell)} · ${summary}. ${nextHuman ? 'Ваш ход.' : 'Ход противника.'}`);
   locked = !nextHuman;
   refresh();
   if (!nextHuman) {
@@ -1151,15 +1279,21 @@ ui.fire.addEventListener('click', shoot);
 ui.restart.addEventListener('click', () => { if (!room) start(); });
 function rotatePlacement() {
   if (ui.rotate.disabled) return;
-  horizontal = !horizontal;
+  if (movingShip) moveHorizontal = !moveHorizontal;
+  else horizontal = !horizontal;
   refresh();
 }
 ui.rotate.addEventListener('click', rotatePlacement);
 ui.place.addEventListener('click', placeAtSelection);
+ui['cancel-move'].addEventListener('click', () => {
+  cancelShipMove();
+  ui.sea.focus();
+});
 ui.undo.addEventListener('click', () => {
   if (readyPending) return;
   const ship = removeLastShip(player.board);
   if (ship) {
+    if (ship === movingShip) movingShip = undefined;
     player.pieces.remove(player.models.get(ship).model);
     player.models.delete(ship);
   }
@@ -1168,6 +1302,7 @@ ui.undo.addEventListener('click', () => {
 });
 ui.random.addEventListener('click', () => {
   if (readyPending) return;
+  movingShip = placementHover = undefined;
   loadFleet(player, createBoard());
   refresh();
   placementStatus();
@@ -1328,10 +1463,11 @@ function syncRoom() {
   if (!session || !state || ended || roomAnimating || readyPending) return;
   if (state.ready && placing) {
     populateShipChoices();
+    movingShip = undefined;
     placing = false;
   }
-  if (roomConnected) roomControls(state.started ? 'Бой идёт' : state.joined ? 'Соперник в комнате' : 'Ждём соперника');
   if (!state.started || placing) {
+    if (roomConnected) roomControls(state.joined ? 'Соперник в комнате' : 'Ждём соперника');
     if (state.ready) tell('Ждём готовности соперника.');
     refresh();
     return;
@@ -1347,6 +1483,7 @@ function syncRoom() {
     return;
   }
   locked = !roomConnected || shotPending || state.turn !== session.you;
+  if (roomConnected) roomControls(state.turn === session.you ? 'Ваш ход' : 'Ход соперника');
   const targetCell = roomConnected && state.opponentAim;
   botAim.visible = Boolean(targetCell);
   if (targetCell) botAim.position.set(center(targetCell.x), 0, center(targetCell.z));
@@ -1381,7 +1518,69 @@ function cellAt(point, field) {
   const x = Math.floor(localPoint.x + 5), z = Math.floor(localPoint.z + 5);
   if (x >= 0 && x < SIZE && z >= 0 && z < SIZE) return { x, z };
 }
+ui.sea.addEventListener('pointerdown', event => {
+  suppressDragClick = false;
+  const rotate = event.button === 2 && Boolean(selectedShip);
+  if (event.pointerType !== 'mouse' || (event.button !== 0 && !rotate)) return;
+  panDrag = { id: event.pointerId, x: event.clientX, y: event.clientY, active: false, rotate };
+  ui.sea.setPointerCapture(event.pointerId);
+});
+ui.sea.addEventListener('contextmenu', event => {
+  if (selectedShip && event.button === 2) event.preventDefault();
+});
+for (const type of ['mousedown', 'auxclick']) {
+  ui.sea.addEventListener(type, event => {
+    if (event.button === 1) event.preventDefault();
+  });
+}
+ui.sea.addEventListener('wheel', event => {
+  event.preventDefault();
+  const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? ui.sea.clientHeight : 1;
+  camera.zoom = T.MathUtils.clamp(camera.zoom * Math.exp(-event.deltaY * unit * .0015), .65, 2.5);
+  updateView();
+}, { passive: false });
+ui.sea.addEventListener('lostpointercapture', event => {
+  if (panDrag?.id === event.pointerId) panDrag = undefined;
+});
+function panCamera(dx, dy) {
+  const pan = selectedShip ? bridgePan : overviewPan;
+  const depth = selectedShip ? bridgePanDepth : 1;
+  const { clientWidth: width, clientHeight: height } = ui.sea;
+  if (!width || !height) return;
+  const projection = camera.projectionMatrix.elements;
+  pan.x += 2 * depth * dx / (width * projection[0]);
+  pan.y += 2 * depth * dy / (height * projection[5]);
+  updateView();
+}
 ui.sea.addEventListener('pointermove', event => {
+  if (panDrag?.id === event.pointerId) {
+    if (!(event.buttons & (panDrag.rotate ? 2 : 1))) {
+      ui.sea.releasePointerCapture(event.pointerId);
+      return;
+    }
+    const dx = event.clientX - panDrag.x;
+    const dy = event.clientY - panDrag.y;
+    if (!panDrag.active) {
+      if (Math.hypot(dx, dy) < 5) return;
+      panDrag.active = true;
+      suppressDragClick = !panDrag.rotate;
+      hoverCell = undefined;
+      placementHover = undefined;
+      refresh();
+    }
+    panDrag.x = event.clientX;
+    panDrag.y = event.clientY;
+    if (panDrag.rotate) {
+      if (selectedShip) {
+        bridgeLook.x = (bridgeLook.x - dx * .005) % (2 * Math.PI);
+        bridgeLook.y = T.MathUtils.clamp(bridgeLook.y - dy * .005, -1.55 - bridgeBasePitch, 1.55 - bridgeBasePitch);
+        updateView();
+      }
+    } else {
+      panCamera(-dx, dy);
+    }
+    return;
+  }
   if (event.pointerType !== 'mouse' || (locked && !placing) || ended) return;
   const point = waterPoint(event);
   if (point && selectedShip && selectedShip.weapon !== 'rocket') {
@@ -1402,6 +1601,10 @@ ui.sea.addEventListener('pointerleave', () => {
   refresh();
 });
 ui.sea.addEventListener('click', event => {
+  if (event.detail && suppressDragClick) {
+    suppressDragClick = false;
+    return;
+  }
   if ((locked && !placing) || ended) return;
   const point = waterPoint(event);
   if (!placing && !selectedShip) {
@@ -1416,15 +1619,25 @@ ui.sea.addEventListener('click', event => {
     return;
   }
   select(cell.x, cell.z);
-  if (placing) placeAtSelection();
+  if (placing) activatePlacementCell();
   else if (selectedShip) targetClicked = !rival.board.shots.has(key(cell.x, cell.z));
   else shoot();
 });
+const cameraKeys = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD']);
+const heldCameraKeys = new Set();
+window.addEventListener('keydown', event => {
+  if (!cameraKeys.has(event.code) || event.ctrlKey || event.metaKey || event.altKey
+      || event.target.closest?.('input, textarea, select, [contenteditable]')) return;
+  event.preventDefault();
+  heldCameraKeys.add(event.code);
+});
+window.addEventListener('keyup', event => heldCameraKeys.delete(event.code));
+window.addEventListener('blur', () => heldCameraKeys.clear());
 ui.sea.addEventListener('keydown', event => {
   const directions = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
   if (event.key === 'Enter' || event.key === ' ') {
     event.preventDefault();
-    if (placing) placeAtSelection();
+    if (placing) activatePlacementCell();
     else shoot();
   } else if (placing && /^(r|к)$/i.test(event.key)) {
     event.preventDefault();
@@ -1437,7 +1650,7 @@ ui.sea.addEventListener('keydown', event => {
     select(clamp(selection.x + dx), clamp(selection.z + dz));
   }
 });
-function resize() {
+function updateView() {
   const { clientWidth: width, clientHeight: height } = ui.sea;
   const aspect = width / height;
   const narrow = aspect < 1.17;
@@ -1448,15 +1661,14 @@ function resize() {
   shoreUniform.value = coast.position.z;
   const span = Math.max(narrow ? 18.5 : 12, (narrow ? 12.4 : 25) / aspect) / 2;
   camera = overview;
+  camera.position.set(0, 26, 19);
+  camera.lookAt(0, 0, 0);
   camera.left = -span * aspect;
   camera.right = span * aspect;
   camera.top = span;
   camera.bottom = -span;
   camera.near = .1;
   camera.far = 110;
-  camera.position.set(0, 26, 19);
-  camera.lookAt(0, 0, 0);
-  camera.updateMatrixWorld();
   camera.updateProjectionMatrix();
   if (selectedShip) {
     camera = bridge;
@@ -1468,9 +1680,11 @@ function resize() {
     forward.normalize();
     bridge.position.copy(shipCenter).addScaledVector(forward, -4.5);
     bridge.position.y += 3.5;
-    bridge.lookAt(shipCenter.clone().lerp(rival.group.position, .42));
-    bridge.aspect = aspect;
+    const target = shipCenter.clone().lerp(rival.group.position, .42);
+    bridge.lookAt(target);
+    bridgePanDepth = bridge.position.distanceTo(target);
     bridge.updateMatrixWorld();
+    bridge.aspect = aspect;
 
     const bounds = new T.Box3().setFromObject(model);
     const corners = [];
@@ -1489,7 +1703,15 @@ function resize() {
     }
     bridge.fov = T.MathUtils.radToDeg(2 * Math.atan(slope * 1.08));
     bridge.updateProjectionMatrix();
+    bridgeRotation.setFromQuaternion(bridge.quaternion);
+    bridgeBasePitch = bridgeRotation.x;
+    bridgeRotation.y += bridgeLook.x;
+    bridgeRotation.x = T.MathUtils.clamp(bridgeRotation.x + bridgeLook.y, -1.55, 1.55);
+    bridge.quaternion.setFromEuler(bridgeRotation);
   }
+  const pan = selectedShip ? bridgePan : overviewPan;
+  camera.position.add(panOffset.set(pan.x, pan.y, 0).applyQuaternion(camera.quaternion));
+  camera.updateMatrixWorld();
   const position = new T.Vector3();
   for (const { group, element, anchor } of gridLabels) {
     element.hidden = Boolean(selectedShip && group === player.group);
@@ -1498,7 +1720,10 @@ function resize() {
     element.style.left = `${(position.x + 1) * width / 2}px`;
     element.style.top = `${(1 - position.y) * height / 2}px`;
   }
-  renderer.setSize(width, height, false);
+}
+function resize() {
+  updateView();
+  renderer.setSize(ui.sea.clientWidth, ui.sea.clientHeight, false);
 }
 new ResizeObserver(resize).observe(ui.sea);
 renderFleetPreviews();
@@ -1509,7 +1734,16 @@ if (/^[0-9A-F]{8}$/.test(inviteCode ?? '')) {
   connectRoom('join', inviteCode);
 }
 resize();
+let previousFrame;
 renderer.setAnimationLoop(now => {
+  const elapsed = Math.min(now - (previousFrame ?? now), 50) / 1000;
+  previousFrame = now;
+  const dx = Number(heldCameraKeys.has('KeyD')) - Number(heldCameraKeys.has('KeyA'));
+  const dy = Number(heldCameraKeys.has('KeyW')) - Number(heldCameraKeys.has('KeyS'));
+  if (dx || dy) {
+    const distance = ui.sea.clientHeight * .65 * elapsed / Math.hypot(dx, dy);
+    panCamera(dx * distance, dy * distance);
+  }
   const seconds = now / 1000;
   clockUniform.value = seconds;
   rockShips(player, seconds);
