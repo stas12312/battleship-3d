@@ -63,9 +63,8 @@
   <section class="command" aria-label="Управление боем">
     <div><small>БОЕВАЯ СВОДКА</small><p id="status" role="status">Загрузка поля…</p></div>
     <div class="controls">
-      <label><span id="coordinate-label">Клетка</span> <select id="column" aria-label="Столбец"></select><select id="row" aria-label="Ряд"></select></label>
+      <label id="target-coordinate" hidden>Цель <select id="column" aria-label="Столбец"></select><select id="row" aria-label="Ряд"></select></label>
       <div class="controls" id="placement" hidden>
-        <button id="rotate">Горизонтально</button><button id="place">Поставить</button>
         <button id="cancel-move" type="button" hidden>Отменить перенос</button>
         <button id="undo">Убрать последний</button><button id="random">Случайно</button>
         <button id="begin">Начать бой</button>

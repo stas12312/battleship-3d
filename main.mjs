@@ -51,7 +51,7 @@ document.addEventListener('click', enableSound);
 document.addEventListener('keydown', enableSound);
 
 const ui = Object.fromEntries(['sea', 'own', 'enemy', 'status', 'turn-status', 'column', 'row', 'fire', 'restart',
-  'coordinate-label', 'placement', 'rotate', 'place', 'cancel-move', 'undo', 'random', 'begin', 'help', 'reset-camera',
+  'target-coordinate', 'placement', 'cancel-move', 'undo', 'random', 'begin', 'help', 'reset-camera',
   'create-room', 'join-room', 'room-input', 'leave-room', 'room-status', 'enemy-label',
   'copy-code', 'copy-link', 'copy-status', 'battle-result', 'result-title', 'result-description', 'show-fleet',
   'result-restart', 'fleet-review-actions', 'fleet-restart',
@@ -598,6 +598,8 @@ const placementGood = flat(0x69ecd0, .55);
 const placementBad = flat(0xff705e, .58);
 const placementTiles = Array.from({ length: Math.max(...FLEET) }, () =>
   plane(player.group, selectionShape, placementGood, 0, GRID_HEIGHT, 0));
+const placementShips = new Map();
+let placementModel, hiddenMovingModel;
 
 const hulls = new Map();
 function hullGeometry(length) {
@@ -1167,6 +1169,7 @@ function finishBattle(won, opponentFleet) {
   const description = won ? (room ? 'Флот соперника потоплен.' : 'Флот бота потоплен.') : 'Ваш флот потоплен.';
   ui['result-title'].textContent = title;
   ui['result-description'].textContent = description;
+  ui['show-fleet'].textContent = won ? 'Посмотреть поле' : 'Посмотреть расстановку противника';
   ui['result-title'].parentElement.dataset.won = String(won);
   ui['fleet-review-actions'].hidden = true;
   ui['battle-result'].hidden = false;
@@ -1206,8 +1209,9 @@ function movableShipAt(cell) {
 
 function drawPlacement() {
   ui.sea.classList.toggle('can-move-ship', Boolean(movableShipAt(placementHover)));
-  const cells = placing ? proposal(placementHover || selection) : [];
-  const material = canPlace(player.board, cells, movingShip) ? placementGood : placementBad;
+  const cells = placing && !readyPending ? proposal(placementHover || selection) : [];
+  const valid = canPlace(player.board, cells, movingShip);
+  const material = valid ? placementGood : placementBad;
   placementTiles.forEach((tile, i) => {
     const cell = cells[i];
     tile.visible = Boolean(cell && cell.x < SIZE && cell.z < SIZE);
@@ -1217,6 +1221,26 @@ function drawPlacement() {
       tile.material = material;
     }
   });
+
+  if (placementModel) placementModel.visible = false;
+  if (hiddenMovingModel) hiddenMovingModel.visible = true;
+  placementModel = hiddenMovingModel = undefined;
+  if (!valid) return;
+
+  const length = cells.length;
+  const ship = { cells, horizontal: movingShip ? moveHorizontal : horizontal, weapon: weaponForLength(length) };
+  placementModel = placementShips.get(length);
+  if (placementModel) {
+    positionShip(placementModel, ship);
+  } else {
+    ({ model: placementModel } = buildShip({ pieces: player.group }, ship, false));
+    placementShips.set(length, placementModel);
+  }
+  placementModel.visible = true;
+  if (movingShip) {
+    hiddenMovingModel = player.models.get(movingShip).model;
+    hiddenMovingModel.visible = false;
+  }
 }
 
 function placementStatus() {
@@ -1294,11 +1318,7 @@ function refresh() {
   ui.fire.textContent = selectedShip?.weapon === 'airstrike' ? 'Запустить самолёт' : 'Огонь';
   ui.placement.hidden = !placing;
   ui.fire.hidden = placing;
-  ui['coordinate-label'].textContent = placing ? 'Клетка' : 'Цель';
-  ui.rotate.textContent = (movingShip ? moveHorizontal : horizontal) ? 'Горизонтально' : 'Вертикально';
-  ui.rotate.disabled = readyPending || placementLength() < 2;
-  ui.place.textContent = movingShip ? 'Переставить' : 'Поставить';
-  ui.place.disabled = readyPending || !placementLength();
+  ui['target-coordinate'].hidden = placing;
   ui['cancel-move'].hidden = !movingShip;
   ui['cancel-move'].disabled = readyPending;
   ui.undo.disabled = readyPending || !player.board.ships.length;
@@ -1348,7 +1368,7 @@ function start() {
   showHelp('Расстановка флота', [
     ['Поставить корабль', 'кликните по начальной клетке. Корабль займёт клетки справа или снизу.'],
     ['Переставить корабль', 'кликните по нему, затем по новой начальной клетке. Esc отменяет перенос.'],
-    ['Повернуть корабль', 'нажмите кнопку направления или R (К) на поле.'],
+    ['Повернуть корабль', 'кликните правой кнопкой мыши по полю или нажмите R (К).'],
     ['Управлять с клавиатуры', 'выберите клетку стрелками и подтвердите выбор клавишей Enter или пробелом.'],
   ]);
   placementStatus();
@@ -1869,13 +1889,11 @@ for (const button of restartButtons) button.addEventListener('click', restartBat
 ui['quick-win'].addEventListener('click', () => previewBattleResult(true));
 ui['quick-loss'].addEventListener('click', () => previewBattleResult(false));
 function rotatePlacement() {
-  if (ui.rotate.disabled) return;
+  if (readyPending || placementLength() < 2) return;
   if (movingShip) moveHorizontal = !moveHorizontal;
   else horizontal = !horizontal;
-  refresh();
+  drawPlacement();
 }
-ui.rotate.addEventListener('click', rotatePlacement);
-ui.place.addEventListener('click', placeAtSelection);
 ui['cancel-move'].addEventListener('click', () => {
   cancelShipMove();
   ui.sea.focus();
@@ -2137,7 +2155,9 @@ ui.sea.addEventListener('pointerdown', event => {
   ui.sea.setPointerCapture(event.pointerId);
 });
 ui.sea.addEventListener('contextmenu', event => {
-  if (selectedShip && event.button === 2) event.preventDefault();
+  if (event.button !== 2 || (!placing && !selectedShip)) return;
+  event.preventDefault();
+  if (placing) rotatePlacement();
 });
 for (const type of ['mousedown', 'auxclick']) {
   ui.sea.addEventListener(type, event => {
